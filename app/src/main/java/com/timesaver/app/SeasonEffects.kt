@@ -155,3 +155,25 @@ class SeasonalEffectsLinearLayout(
         postInvalidateDelayed(34L)
     }
 }
+
+
+/** Transparent, non-interactive particles layer used above the Android launcher. */
+class SeasonalParticlesView(
+    context: Context,
+    palette: SeasonTheme.Palette
+) : View(context) {
+    private val renderer = SeasonParticleRenderer(palette)
+
+    init {
+        setWillNotDraw(false)
+        isClickable = false
+        isFocusable = false
+        setBackgroundColor(Color.TRANSPARENT)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        renderer.draw(canvas, width, height)
+        postInvalidateDelayed(34L)
+    }
+}
