@@ -105,7 +105,7 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        scroll.addView(content, ScrollView.LayoutParams(-1, -2))
+        scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
 
         content.addView(buildBrandHeader())
         content.addView(space(24))
@@ -253,7 +253,7 @@ class MainActivity : Activity() {
             setHintTextColor(Color.rgb(112, 137, 145))
             setTextColor(primaryText)
             textSize = 14f
-            singleLine = true
+            isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding(dp(15), dp(13), dp(15), dp(13))
             background = rounded(panelColor, 14, borderColor)
