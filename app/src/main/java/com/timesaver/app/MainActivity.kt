@@ -116,7 +116,11 @@ class MainActivity : Activity() {
                 val pkg = info.packageName
                 if (pkg in blockedPackages) return@mapNotNull null
                 runCatching {
-                    AppEntry(pkg, resolve.loadLabel(pm).toString(), pm.getApplicationIcon(pkg))
+                    AppEntry(
+                        pkg,
+                        resolve.loadLabel(pm).toString(),
+                        runCatching { resolve.loadIcon(pm) }.getOrElse { pm.getApplicationIcon(pkg) }
+                    )
                 }.getOrNull()
             }
             .distinctBy { it.packageName }

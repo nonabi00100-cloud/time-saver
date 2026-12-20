@@ -25,7 +25,10 @@ class PauseAccessibilityService : AccessibilityService() {
     private var activeTargetPackage: String? = null
     private var pauseStartedForEntry = false
     private var pendingLaunchPackage: String? = null
-    private var allowNextLaunchPackage: String? = null
+    // Keep an app authorized for the whole foreground session, not one event only.
+    private var unpausedPackage: String? = null
+    // Prevent a cancelled launch from immediately reopening the pause screen.
+    private var ignoredPackageUntilExit: String? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
@@ -40,8 +43,11 @@ class PauseAccessibilityService : AccessibilityService() {
         // Draw seasonal particles over the launcher itself. This is a transparent,
         // non-touchable accessibility layer, so wallpaper and icon taps still work.
         if (isHomeLauncher(pkg)) {
-            // When a protected app is waiting for confirmation, keep its timer
-            // on top of the launcher instead of clearing the pending session.
+            // Returning to Home ends the authorization/cancellation window.
+            unpausedPackage = null
+            ignoredPackageUntilExit = null
+
+            // While confirmation is pending, keep the timer visible over Home.
             if (pendingLaunchPackage != null) {
                 removeDesktopEffects()
                 return
@@ -54,18 +60,15 @@ class PauseAccessibilityService : AccessibilityService() {
 
         removeDesktopEffects()
 
-        // The confirmation button launches the app once. Ignore that one launch
-        // event so the same app does not immediately trigger another pause.
-        if (allowNextLaunchPackage == pkg) {
-            allowNextLaunchPackage = null
-            pendingLaunchPackage = null
-            clearCurrentSession()
-            return
-        }
-
-        // Our own accessibility overlay and Android's temporary system surfaces
-        // must not be interpreted as leaving the selected application.
+        // Ignore system dialogs, keyboards and our own overlay without ending
+        // the foreground app session.
         if (isTemporaryWindow(pkg)) return
+
+        // Stay unpaused for every event from the authorized app until the user
+        // really switches away. Android sends several window events per launch.
+        if (pkg == unpausedPackage || pkg == ignoredPackageUntilExit) return
+        if (unpausedPackage != null) unpausedPackage = null
+        if (ignoredPackageUntilExit != null) ignoredPackageUntilExit = null
 
         val selected = prefs.getStringSet("apps", emptySet())
             ?.toSet()
@@ -302,8 +305,11 @@ class PauseAccessibilityService : AccessibilityService() {
             background = rounded(palette.soft, 16, palette.border)
             setPadding(dp(16), dp(15), dp(16), dp(15))
             setOnClickListener {
-                pendingLaunchPackage = null
+                val cancelledPackage = pendingLaunchPackage
                 clearCurrentSession()
+                // If Android reports another event from the app before Home
+                // finishes opening, do not start the same pause again.
+                ignoredPackageUntilExit = cancelledPackage
                 performGlobalAction(GLOBAL_ACTION_HOME)
             }
         }
@@ -372,9 +378,9 @@ class PauseAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Set the one-shot bypass before starting the activity because Android
-        // may report its window as soon as startActivity() is called.
-        allowNextLaunchPackage = targetPackage
+        // Authorize this package before starting it. Keep the authorization
+        // until Home or another real app becomes foreground.
+        unpausedPackage = targetPackage
         launchIntent.addFlags(
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                 android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
@@ -386,7 +392,7 @@ class PauseAccessibilityService : AccessibilityService() {
             pauseStartedForEntry = false
             removeOverlay()
         }.onFailure {
-            allowNextLaunchPackage = null
+            unpausedPackage = null
             android.widget.Toast.makeText(
                 this,
                 "Не удалось открыть приложение. Попробуй нажать ещё раз.",
@@ -422,6 +428,8 @@ class PauseAccessibilityService : AccessibilityService() {
         activeTargetPackage = null
         pauseStartedForEntry = false
         pendingLaunchPackage = null
+        unpausedPackage = null
+        ignoredPackageUntilExit = null
     }
 
     private fun rounded(fill: Int, radius: Int, stroke: Int? = null): GradientDrawable {
