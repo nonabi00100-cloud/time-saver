@@ -77,6 +77,7 @@ class PauseAccessibilityService : AccessibilityService() {
     private fun showPause(): Boolean {
         if (overlay != null) return true
 
+        val palette = SeasonTheme.current()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -84,7 +85,7 @@ class PauseAccessibilityService : AccessibilityService() {
             setPadding(dp(28), dp(38), dp(28), dp(38))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(10, 18, 22), Color.rgb(13, 30, 34))
+                intArrayOf(palette.background, palette.gradientEnd)
             )
         }
 
@@ -92,14 +93,14 @@ class PauseAccessibilityService : AccessibilityService() {
             text = "TIME SAVER"
             textSize = 12f
             letterSpacing = 0.18f
-            setTextColor(Color.rgb(103, 226, 190))
+            setTextColor(palette.accent)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         val title = TextView(this).apply {
             text = "Сделай паузу"
             textSize = 30f
-            setTextColor(Color.rgb(242, 248, 247))
+            setTextColor(palette.primary)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding(0, dp(18), 0, dp(8))
@@ -107,7 +108,7 @@ class PauseAccessibilityService : AccessibilityService() {
         val hint = TextView(this).apply {
             text = "Ты открыл выбранное приложение. Остановись на несколько секунд и реши, действительно ли оно тебе сейчас нужно."
             textSize = 15f
-            setTextColor(Color.rgb(151, 174, 181))
+            setTextColor(palette.secondary)
             gravity = Gravity.CENTER
             setLineSpacing(dp(3).toFloat(), 1f)
             setPadding(0, 0, 0, dp(28))
@@ -119,13 +120,13 @@ class PauseAccessibilityService : AccessibilityService() {
         val countdown = TextView(this).apply {
             text = seconds.toString()
             textSize = 54f
-            setTextColor(Color.rgb(242, 248, 247))
+            setTextColor(palette.primary)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.rgb(20, 42, 47))
-                setStroke(dp(2), Color.rgb(103, 226, 190))
+                setColor(palette.panel)
+                setStroke(dp(2), palette.accent)
             }
         }
         root.addView(brand)
@@ -138,7 +139,7 @@ class PauseAccessibilityService : AccessibilityService() {
         val timerHint = TextView(this).apply {
             text = "Секунд до продолжения"
             textSize = 12f
-            setTextColor(Color.rgb(151, 174, 181))
+            setTextColor(palette.secondary)
             gravity = Gravity.CENTER
             setPadding(0, dp(13), 0, dp(25))
         }
@@ -149,8 +150,8 @@ class PauseAccessibilityService : AccessibilityService() {
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(9, 25, 24))
-            background = rounded(Color.rgb(103, 226, 190), 16)
+            setTextColor(palette.accentText)
+            background = rounded(palette.accent, 16)
             isEnabled = false
             alpha = 0.42f
             setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -165,8 +166,8 @@ class PauseAccessibilityService : AccessibilityService() {
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(212, 225, 225))
-            background = rounded(Color.rgb(25, 42, 48), 16, Color.rgb(48, 69, 76))
+            setTextColor(palette.primary)
+            background = rounded(palette.soft, 16, palette.border)
             setPadding(dp(16), dp(15), dp(16), dp(15))
             setOnClickListener {
                 clearCurrentSession()
@@ -187,13 +188,21 @@ class PauseAccessibilityService : AccessibilityService() {
             gravity = Gravity.TOP or Gravity.START
         }
 
+        root.alpha = 0f
+        root.scaleX = 0.97f
+        root.scaleY = 0.97f
         val added = runCatching { wm.addView(root, params) }.isSuccess
         if (!added) return false
 
         overlay = root
+        root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320L).start()
         timer = object : CountDownTimer(seconds * 1000L, 1000L) {
             override fun onTick(ms: Long) {
                 countdown.text = ((ms + 999L) / 1000L).toString()
+                countdown.animate().cancel()
+                countdown.scaleX = 0.92f
+                countdown.scaleY = 0.92f
+                countdown.animate().scaleX(1f).scaleY(1f).setDuration(260L).start()
             }
 
             override fun onFinish() {
@@ -214,9 +223,18 @@ class PauseAccessibilityService : AccessibilityService() {
         val oldOverlay = overlay
         overlay = null
         if (oldOverlay != null) {
-            runCatching {
-                (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(oldOverlay)
-            }
+            oldOverlay.animate().cancel()
+            oldOverlay.animate()
+                .alpha(0f)
+                .scaleX(0.985f)
+                .scaleY(0.985f)
+                .setDuration(170L)
+                .withEndAction {
+                    runCatching {
+                        (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(oldOverlay)
+                    }
+                }
+                .start()
         }
     }
 
