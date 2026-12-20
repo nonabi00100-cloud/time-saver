@@ -223,7 +223,7 @@ class PauseAccessibilityService : AccessibilityService() {
 
         val seconds = getSharedPreferences("shield", MODE_PRIVATE)
             .getInt("pause_seconds", 5)
-            .coerceIn(3, 10)
+            .coerceIn(1, 60)
         val countdown = TextView(this).apply {
             text = seconds.toString()
             textSize = 54f
