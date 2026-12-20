@@ -117,11 +117,11 @@ class MainActivity : Activity() {
     }
 
     private fun buildPermissionScreen() {
-        val scroll = ScrollView(this).apply {
+        val scroll = SeasonalEffectsScrollView(this, seasonPalette).apply {
             isFillViewport = true
             clipToPadding = false
+            clipChildren = false
             setPadding(dp(20), dp(24), dp(20), dp(30))
-            setBackgroundColor(seasonPalette.background)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -239,11 +239,11 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen() {
-        val scroll = ScrollView(this).apply {
+        val scroll = SeasonalEffectsScrollView(this, seasonPalette).apply {
             isFillViewport = true
             clipToPadding = false
+            clipChildren = false
             setPadding(dp(18), dp(18), dp(18), dp(30))
-            setBackgroundColor(seasonPalette.background)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
