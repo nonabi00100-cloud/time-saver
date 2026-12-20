@@ -1,6 +1,7 @@
 package com.timesaver.app
 
 import android.app.Activity
+import android.app.TimePickerDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -21,11 +22,15 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.animation.DecelerateInterpolator
+import java.util.Calendar
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("shield", Context.MODE_PRIVATE) }
@@ -38,7 +43,10 @@ class MainActivity : Activity() {
     private lateinit var selectedCount: TextView
     private lateinit var appList: LinearLayout
     private lateinit var searchField: EditText
-    private lateinit var durationChoices: LinearLayout
+    private lateinit var dailyStats: TextView
+    private lateinit var dailyGoalStatus: TextView
+    private lateinit var dailyProgress: ProgressBar
+    private lateinit var scheduleSummary: TextView
 
     private lateinit var seasonPalette: SeasonTheme.Palette
     private var showingPermissionGate = false
@@ -85,6 +93,8 @@ class MainActivity : Activity() {
             }
         } else if (!showingPermissionGate && ::serviceState.isInitialized) {
             refreshServiceStatus()
+            refreshDailyStats()
+            refreshScheduleSummary()
         }
     }
 
@@ -263,6 +273,8 @@ class MainActivity : Activity() {
         content.addView(buildSearchField())
         content.addView(space(14))
         content.addView(buildDurationCard())
+        content.addView(space(14))
+        content.addView(buildFeaturesCard())
         content.addView(space(16))
 
         appList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -413,6 +425,229 @@ class MainActivity : Activity() {
     }
 
     private fun buildDurationCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+            background = rounded(seasonPalette.panel, 18, seasonPalette.border)
+        }
+        card.addView(makeText("Длительность паузы", 14f, seasonPalette.primary, true))
+        val current = prefs.getInt("pause_seconds", 5).coerceIn(1, 60)
+        val value = makeText("$current сек", 22f, seasonPalette.accent, true)
+        value.setPadding(0, dp(7), 0, dp(4))
+        card.addView(value)
+        card.addView(makeText("Перед продолжением приложение подождёт выбранное время.", 11f, seasonPalette.secondary))
+            .apply { setPadding(0, 0, 0, dp(7)) }
+        val seek = SeekBar(this).apply {
+            max = 59
+            progress = current - 1
+            progressTintList = ColorStateList.valueOf(seasonPalette.accent)
+            thumbTintList = ColorStateList.valueOf(seasonPalette.accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val seconds = progress + 1
+                    value.text = "$seconds сек"
+                    if (fromUser) prefs.edit().putInt("pause_seconds", seconds).apply()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        card.addView(seek, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(2)
+        })
+        val scale = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(makeText("1 сек", 10f, seasonPalette.secondary), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(makeText("60 сек", 10f, seasonPalette.secondary).apply {
+                gravity = Gravity.END
+            })
+        }
+        card.addView(scale)
+        return card
+    }
+
+    private fun buildFeaturesCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(15), dp(15), dp(15))
+            background = rounded(seasonPalette.panel, 18, seasonPalette.border)
+        }
+        card.addView(makeText("Дополнительные функции", 16f, seasonPalette.primary, true))
+        card.addView(makeText("Настрой Time Saver под себя.", 11f, seasonPalette.secondary).apply {
+            setPadding(0, dp(4), 0, dp(12))
+        })
+
+        addToggleSetting(
+            card,
+            "Сезонные эффекты на рабочем столе",
+            "Снег, лепестки, солнечная пыль или листья поверх домашнего экрана.",
+            "desktop_effects_enabled",
+            true
+        )
+        card.addView(space(7))
+
+        card.addView(makeText("Статистика за сегодня", 13f, seasonPalette.primary, true))
+        dailyStats = makeText("", 12f, seasonPalette.secondary)
+        dailyStats.setPadding(0, dp(5), 0, dp(7))
+        card.addView(dailyStats)
+
+        dailyGoalStatus = makeText("", 11f, seasonPalette.accent, true)
+        card.addView(dailyGoalStatus)
+        dailyProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = ColorStateList.valueOf(seasonPalette.accent)
+            progressBackgroundTintList = ColorStateList.valueOf(seasonPalette.border)
+        }
+        card.addView(dailyProgress, LinearLayout.LayoutParams(-1, dp(7)).apply {
+            topMargin = dp(6)
+            bottomMargin = dp(9)
+        })
+
+        val goalLabel = makeText("", 12f, seasonPalette.secondary, true)
+        card.addView(goalLabel)
+        val goalSeek = SeekBar(this).apply {
+            max = 29
+            progress = (prefs.getInt("daily_goal", 10).coerceIn(1, 30) - 1)
+            progressTintList = ColorStateList.valueOf(seasonPalette.accent)
+            thumbTintList = ColorStateList.valueOf(seasonPalette.accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val goal = progress + 1
+                    goalLabel.text = "Цель: $goal пауз в день"
+                    if (fromUser) {
+                        prefs.edit().putInt("daily_goal", goal).apply()
+                        refreshDailyStats()
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        goalLabel.text = "Цель: ${prefs.getInt("daily_goal", 10).coerceIn(1, 30)} пауз в день"
+        card.addView(goalSeek)
+        refreshDailyStats()
+
+        card.addView(space(8))
+        addToggleSetting(
+            card,
+            "Расписание защиты",
+            "Пауза срабатывает только в выбранный промежуток времени.",
+            "schedule_enabled",
+            false
+        )
+        scheduleSummary = makeText("", 12f, seasonPalette.secondary)
+        scheduleSummary.setPadding(0, dp(5), 0, dp(8))
+        card.addView(scheduleSummary)
+        val timeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val startButton = makeActionButton("Начало", seasonPalette.soft, seasonPalette.primary).apply {
+            background = rounded(seasonPalette.soft, 12, seasonPalette.border)
+            setOnClickListener {
+                showTimePicker("schedule_start_minute", 8 * 60)
+            }
+        }
+        val endButton = makeActionButton("Конец", seasonPalette.soft, seasonPalette.primary).apply {
+            background = rounded(seasonPalette.soft, 12, seasonPalette.border)
+            setOnClickListener {
+                showTimePicker("schedule_end_minute", 22 * 60)
+            }
+        }
+        timeRow.addView(startButton, LinearLayout.LayoutParams(0, -2, 1f))
+        timeRow.addView(endButton, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            marginStart = dp(8)
+        })
+        card.addView(timeRow)
+        refreshScheduleSummary()
+
+        card.addView(space(8))
+        addToggleSetting(
+            card,
+            "Вибрация после паузы",
+            "Короткий сигнал, когда отсчёт закончится.",
+            "vibration_enabled",
+            true
+        )
+
+        return card
+    }
+
+    private fun addToggleSetting(
+        parent: LinearLayout,
+        title: String,
+        description: String,
+        key: String,
+        defaultValue: Boolean
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        textCol.addView(makeText(title, 13f, seasonPalette.primary, true))
+        textCol.addView(makeText(description, 10f, seasonPalette.secondary).apply {
+            setPadding(0, dp(3), dp(7), 0)
+        })
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f))
+        val toggle = Switch(this).apply {
+            isChecked = prefs.getBoolean(key, defaultValue)
+            thumbTintList = ColorStateList.valueOf(if (isChecked) seasonPalette.accent else seasonPalette.secondary)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(key, checked).apply()
+                thumbTintList = ColorStateList.valueOf(if (checked) seasonPalette.accent else seasonPalette.secondary)
+            }
+        }
+        row.addView(toggle)
+        parent.addView(row)
+    }
+
+    private fun showTimePicker(key: String, defaultMinute: Int) {
+        val minute = prefs.getInt(key, defaultMinute).coerceIn(0, 1439)
+        TimePickerDialog(
+            this,
+            { _, hour, minuteOfHour ->
+                prefs.edit().putInt(key, hour * 60 + minuteOfHour).apply()
+                refreshScheduleSummary()
+            },
+            minute / 60,
+            minute % 60,
+            true
+        ).show()
+    }
+
+    private fun refreshScheduleSummary() {
+        if (!::scheduleSummary.isInitialized) return
+        val start = prefs.getInt("schedule_start_minute", 8 * 60).coerceIn(0, 1439)
+        val end = prefs.getInt("schedule_end_minute", 22 * 60).coerceIn(0, 1439)
+        scheduleSummary.text = "Активно с ${formatTime(start)} до ${formatTime(end)}"
+    }
+
+    private fun refreshDailyStats() {
+        if (!::dailyStats.isInitialized || !::dailyProgress.isInitialized) return
+        val count = todayPauseCount()
+        val goal = prefs.getInt("daily_goal", 10).coerceIn(1, 30)
+        dailyStats.text = "Показано пауз: $count"
+        dailyGoalStatus.text = if (count >= goal) "Дневная цель выполнена" else "До цели осталось: ${goal - count}"
+        dailyProgress.progress = (count * 100 / goal).coerceIn(0, 100)
+    }
+
+    private fun todayPauseCount(): Int {
+        val today = Calendar.getInstance().get(Calendar.YEAR) * 1000 +
+            Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+        val storedDay = prefs.getInt("pause_count_day", -1)
+        if (storedDay != today) {
+            prefs.edit().putInt("pause_count_day", today).putInt("pause_count", 0).apply()
+            return 0
+        }
+        return prefs.getInt("pause_count", 0)
+    }
+
+    private fun formatTime(totalMinutes: Int): String =
+        String.format("%02d:%02d", totalMinutes / 60, totalMinutes % 60)
+
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(13), dp(14), dp(13))
