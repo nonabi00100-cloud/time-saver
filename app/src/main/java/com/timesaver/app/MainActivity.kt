@@ -24,6 +24,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.view.animation.DecelerateInterpolator
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("shield", Context.MODE_PRIVATE) }
@@ -38,12 +40,8 @@ class MainActivity : Activity() {
     private lateinit var searchField: EditText
     private lateinit var durationChoices: LinearLayout
 
-    private val backgroundColor = Color.rgb(10, 17, 21)
-    private val panelColor = Color.rgb(17, 28, 34)
-    private val accentColor = Color.rgb(103, 226, 190)
-    private val primaryText = Color.rgb(242, 248, 247)
-    private val secondaryText = Color.rgb(151, 174, 181)
-    private val borderColor = Color.rgb(35, 54, 62)
+    private lateinit var theme: SeasonTheme.Palette
+    private var showingPermissionGate = false
 
     private data class AppEntry(
         val packageName: String,
@@ -53,18 +51,41 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = backgroundColor
-        window.navigationBarColor = backgroundColor
+        theme = SeasonTheme.current()
+        window.statusBarColor = theme.background
+        window.navigationBarColor = theme.background
         window.decorView.systemUiVisibility = 0
 
         selectedApps.addAll(prefs.getStringSet("apps", emptySet())?.toSet() ?: emptySet())
-        loadApps()
-        buildScreen()
+        showingPermissionGate = !isPauseServiceEnabled()
+        if (showingPermissionGate) {
+            buildPermissionScreen()
+        } else {
+            loadApps()
+            buildScreen()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        if (::serviceState.isInitialized) refreshServiceStatus()
+        val nextTheme = SeasonTheme.current()
+        val seasonChanged = !::theme.isInitialized || theme.season != nextTheme.season
+        theme = nextTheme
+        window.statusBarColor = theme.background
+        window.navigationBarColor = theme.background
+
+        val needsPermission = !isPauseServiceEnabled()
+        if (needsPermission != showingPermissionGate || seasonChanged) {
+            showingPermissionGate = needsPermission
+            if (showingPermissionGate) {
+                buildPermissionScreen()
+            } else {
+                loadApps()
+                buildScreen()
+            }
+        } else if (!showingPermissionGate && ::serviceState.isInitialized) {
+            refreshServiceStatus()
+        }
     }
 
     private fun loadApps() {
@@ -95,12 +116,134 @@ class MainActivity : Activity() {
         appEntries.addAll(found)
     }
 
+    private fun buildPermissionScreen() {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(dp(20), dp(24), dp(20), dp(30))
+            setBackgroundColor(theme.background)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
+
+        content.addView(buildBrandHeader())
+        content.addView(space(34))
+        content.addView(makeText("Сначала включим доступ", 29f, theme.primary, true))
+        content.addView(space(10))
+        content.addView(makeText(
+            "Time Saver должен получить разрешение специальных возможностей. После этого откроются выбор приложений и настройки паузы.",
+            15f,
+            theme.secondary
+        ))
+        content.addView(space(28))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+            background = rounded(theme.panel, 22, theme.border)
+        }
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val dot = View(this).apply {
+            background = rounded(Color.rgb(245, 184, 91), 30)
+        }
+        statusRow.addView(dot, LinearLayout.LayoutParams(dp(11), dp(11)))
+        statusRow.addView(makeText("Доступ пока не включён", 17f, theme.primary, true).apply {
+            setPadding(dp(12), 0, 0, 0)
+        })
+        card.addView(statusRow)
+        card.addView(makeText(
+            "Служба отслеживает переходы между приложениями, чтобы вовремя показать экран паузы. Она не запрашивает содержимое окон.",
+            13f,
+            theme.secondary
+        ).apply {
+            setPadding(0, dp(12), 0, dp(20))
+        })
+
+        val openAccess = makeActionButton("Открыть специальные возможности", theme.accent, theme.accentText)
+        openAccess.setOnClickListener {
+            runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                .onFailure {
+                    Toast.makeText(this, "Не удалось открыть настройки. Найди Time Saver в специальных возможностях Android.", Toast.LENGTH_LONG).show()
+                }
+        }
+        card.addView(openAccess)
+        content.addView(card)
+        content.addView(space(18))
+
+        val helpCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(17), dp(16), dp(17), dp(16))
+            background = rounded(theme.soft, 18, theme.border)
+        }
+        helpCard.addView(makeText("Если Android запрещает доступ", 15f, theme.primary, true))
+        helpCard.addView(makeText(
+            "Открой информацию о Time Saver → нажми меню ⋮ → «Разрешить ограниченные настройки». Затем вернись в специальные возможности и включи службу.",
+            13f,
+            theme.secondary
+        ).apply { setPadding(0, dp(8), 0, dp(14)) })
+        val appInfo = makeActionButton("Открыть информацию о приложении", theme.panel, theme.primary)
+        appInfo.background = rounded(theme.panel, 14, theme.border)
+        appInfo.setOnClickListener {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+        }
+        helpCard.addView(appInfo)
+        content.addView(helpCard)
+        content.addView(space(20))
+        content.addView(makeText(
+            "После включения службы этот экран исчезнет. Все настройки Time Saver станут доступны.",
+            12f,
+            theme.secondary
+        ))
+
+        setContentView(scroll)
+        animateEntrance(content)
+    }
+
+    private fun makeActionButton(label: String, fill: Int, textColor: Int): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(textColor)
+            background = rounded(fill, 15)
+            setPadding(dp(16), dp(17), dp(16), dp(17))
+            isClickable = true
+            isFocusable = true
+            animate().setInterpolator(DecelerateInterpolator())
+        }
+    }
+
+    private fun animateEntrance(container: ViewGroup) {
+        container.post {
+            for (index in 0 until container.childCount) {
+                val child = container.getChildAt(index)
+                child.alpha = 0f
+                child.translationY = dp(13).toFloat()
+                child.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setStartDelay((index * 45L).coerceAtMost(360L))
+                    .setDuration(360L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+        }
+    }
+
     private fun buildScreen() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
             setPadding(dp(18), dp(18), dp(18), dp(30))
-            setBackgroundColor(backgroundColor)
+            setBackgroundColor(theme.background)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -109,9 +252,9 @@ class MainActivity : Activity() {
 
         content.addView(buildBrandHeader())
         content.addView(space(24))
-        content.addView(makeText("Сделай паузу перед тем, как открыть приложение.", 27f, primaryText, true))
+        content.addView(makeText("Сделай паузу перед тем, как открыть приложение.", 27f, theme.primary, true))
         content.addView(space(8))
-        content.addView(makeText("Выбери приложения. Time Saver напомнит остановиться на несколько секунд перед входом.", 14f, secondaryText))
+        content.addView(makeText("Выбери приложения. Time Saver напомнит остановиться на несколько секунд перед входом.", 14f, theme.secondary))
         content.addView(space(22))
         content.addView(buildServiceCard())
         content.addView(space(26))
@@ -131,19 +274,20 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(13), dp(14), dp(13))
-            background = rounded(panelColor, 16, borderColor)
+            background = rounded(theme.panel, 16, theme.border)
         }
-        val infoIcon = makeText("i", 16f, accentColor, true).apply {
+        val infoIcon = makeText("i", 16f, theme.accent, true).apply {
             gravity = Gravity.CENTER
             background = rounded(Color.rgb(27, 55, 55), 30)
         }
         footer.addView(infoIcon, LinearLayout.LayoutParams(dp(28), dp(28)))
-        footer.addView(makeText("Пауза появляется при входе в выбранное приложение. Если выйти из него, экран паузы закроется.", 12f, secondaryText).apply {
+        footer.addView(makeText("Пауза появляется при входе в выбранное приложение. Если выйти из него, экран паузы закроется.", 12f, theme.secondary).apply {
             setPadding(dp(10), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         content.addView(footer)
 
         setContentView(scroll)
+        animateEntrance(content)
     }
 
     private fun buildBrandHeader(): View {
@@ -157,17 +301,17 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(9, 25, 24))
-            background = rounded(accentColor, 13)
+            background = rounded(theme.accent, 13)
         }
         row.addView(mark, LinearLayout.LayoutParams(dp(46), dp(46)))
         val labels = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
         }
-        labels.addView(makeText("TIME SAVER", 17f, primaryText, true))
-        labels.addView(makeText("Осознанное использование телефона", 11f, secondaryText))
+        labels.addView(makeText("TIME SAVER", 17f, theme.primary, true))
+        labels.addView(makeText("Осознанное использование телефона", 11f, theme.secondary))
         row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(makeText("1.1", 11f, secondaryText))
+        row.addView(makeText("${theme.icon}  ${theme.label}", 11f, theme.accent, true))
         return row
     }
 
@@ -175,7 +319,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
-            background = rounded(panelColor, 20, borderColor)
+            background = rounded(theme.panel, 20, theme.border)
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -189,9 +333,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(11), 0, 0, 0)
         }
-        serviceState = makeText("Проверяем службу…", 15f, primaryText, true)
+        serviceState = makeText("Проверяем службу…", 15f, theme.primary, true)
         labels.addView(serviceState)
-        labels.addView(makeText("Нужен доступ к специальным возможностям Android", 11f, secondaryText))
+        labels.addView(makeText("Нужен доступ к специальным возможностям Android", 11f, theme.secondary))
         top.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(top)
 
@@ -201,7 +345,7 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(9, 25, 24))
-            background = rounded(accentColor, 14)
+            background = rounded(theme.accent, 14)
             setPadding(dp(14), dp(15), dp(14), dp(15))
             isClickable = true
             setOnClickListener {
@@ -217,7 +361,7 @@ class MainActivity : Activity() {
         val enabled = isPauseServiceEnabled()
         serviceState.text = if (enabled) "Служба включена" else "Служба не включена"
         serviceDot.background = rounded(
-            if (enabled) accentColor else Color.rgb(255, 190, 92),
+            if (enabled) theme.accent else Color.rgb(255, 190, 92),
             30
         )
         serviceButton.text = if (enabled) "Управлять настройками службы" else "Включить Time Saver"
@@ -240,8 +384,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        row.addView(makeText(title, 19f, primaryText, true), LinearLayout.LayoutParams(0, -2, 1f))
-        selectedCount = makeText("0 выбрано", 12f, accentColor, true)
+        row.addView(makeText(title, 19f, theme.primary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        selectedCount = makeText("0 выбрано", 12f, theme.accent, true)
         row.addView(selectedCount)
         updateSelectedCount()
         return row
@@ -251,12 +395,12 @@ class MainActivity : Activity() {
         searchField = EditText(this).apply {
             hint = "Поиск приложения"
             setHintTextColor(Color.rgb(112, 137, 145))
-            setTextColor(primaryText)
+            setTextColor(theme.primary)
             textSize = 14f
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding(dp(15), dp(13), dp(15), dp(13))
-            background = rounded(panelColor, 14, borderColor)
+            background = rounded(theme.panel, 14, theme.border)
         }
         searchField.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -272,10 +416,10 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(13), dp(14), dp(13))
-            background = rounded(panelColor, 16, borderColor)
+            background = rounded(theme.panel, 16, theme.border)
         }
-        card.addView(makeText("Длительность паузы", 13f, primaryText, true))
-        card.addView(makeText("После отсчёта появится кнопка продолжения", 11f, secondaryText).apply {
+        card.addView(makeText("Длительность паузы", 13f, theme.primary, true))
+        card.addView(makeText("После отсчёта появится кнопка продолжения", 11f, theme.secondary).apply {
             setPadding(0, dp(3), 0, dp(10))
         })
         durationChoices = LinearLayout(this).apply {
@@ -298,11 +442,11 @@ class MainActivity : Activity() {
                 textSize = 13f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setTextColor(if (active) Color.rgb(9, 25, 24) else secondaryText)
+                setTextColor(if (active) Color.rgb(9, 25, 24) else theme.secondary)
                 background = rounded(
-                    if (active) accentColor else Color.rgb(24, 39, 46),
+                    if (active) theme.accent else Color.rgb(24, 39, 46),
                     12,
-                    if (active) accentColor else borderColor
+                    if (active) theme.accent else theme.border
                 )
                 isClickable = true
                 setPadding(dp(18), dp(11), dp(18), dp(11))
@@ -326,7 +470,7 @@ class MainActivity : Activity() {
             val empty = makeText(
                 if (needle.isEmpty()) "На устройстве не найдено приложений с ярлыками." else "Ничего не найдено.",
                 13f,
-                secondaryText
+                theme.secondary
             )
             empty.gravity = Gravity.CENTER
             empty.setPadding(dp(12), dp(26), dp(12), dp(26))
@@ -339,7 +483,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = rounded(panelColor, 16, borderColor)
+                background = rounded(theme.panel, 16, theme.border)
                 isClickable = true
             }
             val icon = ImageView(this).apply {
@@ -352,14 +496,14 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(11), 0, dp(8), 0)
             }
-            labels.addView(makeText(entry.label, 14f, primaryText, true).apply {
+            labels.addView(makeText(entry.label, 14f, theme.primary, true).apply {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
             val detail = makeText(
                 if (entry.packageName in selectedApps) "Пауза включена" else "Без паузы",
                 11f,
-                if (entry.packageName in selectedApps) accentColor else secondaryText
+                if (entry.packageName in selectedApps) theme.accent else theme.secondary
             )
             labels.addView(detail)
             row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
@@ -368,14 +512,14 @@ class MainActivity : Activity() {
                 isChecked = entry.packageName in selectedApps
                 buttonTintList = ColorStateList(
                     arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(accentColor, Color.rgb(91, 115, 123))
+                    intArrayOf(theme.accent, Color.rgb(91, 115, 123))
                 )
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selectedApps.add(entry.packageName)
                     else selectedApps.remove(entry.packageName)
                     prefs.edit().putStringSet("apps", selectedApps.toSet()).apply()
                     detail.text = if (checked) "Пауза включена" else "Без паузы"
-                    detail.setTextColor(if (checked) accentColor else secondaryText)
+                    detail.setTextColor(if (checked) theme.accent else theme.secondary)
                     updateSelectedCount()
                 }
             }
@@ -385,6 +529,9 @@ class MainActivity : Activity() {
             val params = LinearLayout.LayoutParams(-1, -2)
             if (index > 0) params.topMargin = dp(8)
             appList.addView(row, params)
+            row.alpha = 0f
+            row.translationY = dp(8).toFloat()
+            row.animate().alpha(1f).translationY(0f).setStartDelay((index * 24L).coerceAtMost(180L)).setDuration(240L).setInterpolator(DecelerateInterpolator()).start()
         }
     }
 
