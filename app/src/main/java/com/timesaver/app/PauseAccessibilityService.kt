@@ -376,22 +376,21 @@ class PauseAccessibilityService : AccessibilityService() {
         // Set the one-shot bypass before starting the activity because Android
         // may report its window as soon as startActivity() is called.
         allowNextLaunchPackage = targetPackage
-        pendingLaunchPackage = null
-        activeTargetPackage = null
-        pauseStartedForEntry = false
-        removeOverlay()
-
         launchIntent.addFlags(
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                 android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         )
         runCatching {
             startActivity(launchIntent)
+            pendingLaunchPackage = null
+            activeTargetPackage = null
+            pauseStartedForEntry = false
+            removeOverlay()
         }.onFailure {
             allowNextLaunchPackage = null
             android.widget.Toast.makeText(
                 this,
-                "Не удалось открыть приложение. Попробуй ещё раз.",
+                "Не удалось открыть приложение. Попробуй нажать ещё раз.",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
         }
