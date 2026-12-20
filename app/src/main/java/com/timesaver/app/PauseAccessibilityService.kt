@@ -24,6 +24,8 @@ class PauseAccessibilityService : AccessibilityService() {
     // Keep one pause session alive while system permission screens are opened.
     private var activeTargetPackage: String? = null
     private var pauseStartedForEntry = false
+    private var pendingLaunchPackage: String? = null
+    private var allowNextLaunchPackage: String? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
@@ -38,6 +40,12 @@ class PauseAccessibilityService : AccessibilityService() {
         // Draw seasonal particles over the launcher itself. This is a transparent,
         // non-touchable accessibility layer, so wallpaper and icon taps still work.
         if (isHomeLauncher(pkg)) {
+            // When a protected app is waiting for confirmation, keep its timer
+            // on top of the launcher instead of clearing the pending session.
+            if (pendingLaunchPackage != null) {
+                removeDesktopEffects()
+                return
+            }
             clearCurrentSession()
             if (prefs.getBoolean("desktop_effects_enabled", true)) showDesktopEffects()
             else removeDesktopEffects()
@@ -45,6 +53,15 @@ class PauseAccessibilityService : AccessibilityService() {
         }
 
         removeDesktopEffects()
+
+        // The confirmation button launches the app once. Ignore that one launch
+        // event so the same app does not immediately trigger another pause.
+        if (allowNextLaunchPackage == pkg) {
+            allowNextLaunchPackage = null
+            pendingLaunchPackage = null
+            clearCurrentSession()
+            return
+        }
 
         // Our own accessibility overlay and Android's temporary system surfaces
         // must not be interpreted as leaving the selected application.
@@ -59,21 +76,30 @@ class PauseAccessibilityService : AccessibilityService() {
                 if (activeTargetPackage != null) clearCurrentSession()
                 return
             }
+
             if (activeTargetPackage != pkg) {
                 clearCurrentSession()
                 activeTargetPackage = pkg
+                pendingLaunchPackage = pkg
             }
 
             if (!pauseStartedForEntry) {
                 pauseStartedForEntry = true
+
+                // Move away from the target immediately. The user stays on the
+                // launcher with the opaque pause screen until they press Continue.
+                performGlobalAction(GLOBAL_ACTION_HOME)
+
                 if (!showPause()) {
+                    pendingLaunchPackage = null
                     pauseStartedForEntry = false
+                    activeTargetPackage = null
                 } else {
                     recordPause(prefs)
                 }
             }
         } else {
-            // A real app switch or return to the launcher ends the session.
+            // A real app switch ends a pending launch unless this is the launcher.
             clearCurrentSession()
         }
     }
@@ -262,7 +288,7 @@ class PauseAccessibilityService : AccessibilityService() {
             isEnabled = false
             alpha = 0.42f
             setPadding(dp(16), dp(16), dp(16), dp(16))
-            setOnClickListener { removeOverlay() }
+            setOnClickListener { launchPendingTarget() }
         }
         root.addView(proceed, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(8)
@@ -277,6 +303,7 @@ class PauseAccessibilityService : AccessibilityService() {
             background = rounded(palette.soft, 16, palette.border)
             setPadding(dp(16), dp(15), dp(16), dp(15))
             setOnClickListener {
+                pendingLaunchPackage = null
                 clearCurrentSession()
                 performGlobalAction(GLOBAL_ACTION_HOME)
             }
@@ -331,6 +358,45 @@ class PauseAccessibilityService : AccessibilityService() {
         return true
     }
 
+    private fun launchPendingTarget() {
+        val targetPackage = pendingLaunchPackage ?: run {
+            removeOverlay()
+            return
+        }
+        val launchIntent = packageManager.getLaunchIntentForPackage(targetPackage)
+        if (launchIntent == null) {
+            android.widget.Toast.makeText(
+                this,
+                "Не удалось открыть приложение",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        // Set the one-shot bypass before starting the activity because Android
+        // may report its window as soon as startActivity() is called.
+        allowNextLaunchPackage = targetPackage
+        pendingLaunchPackage = null
+        activeTargetPackage = null
+        pauseStartedForEntry = false
+        removeOverlay()
+
+        launchIntent.addFlags(
+            android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        )
+        runCatching {
+            startActivity(launchIntent)
+        }.onFailure {
+            allowNextLaunchPackage = null
+            android.widget.Toast.makeText(
+                this,
+                "Не удалось открыть приложение. Попробуй ещё раз.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private fun removeOverlay() {
         timer?.cancel()
         timer = null
@@ -357,6 +423,7 @@ class PauseAccessibilityService : AccessibilityService() {
         removeOverlay()
         activeTargetPackage = null
         pauseStartedForEntry = false
+        pendingLaunchPackage = null
     }
 
     private fun rounded(fill: Int, radius: Int, stroke: Int? = null): GradientDrawable {
