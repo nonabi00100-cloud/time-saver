@@ -1,1 +1,4 @@
-<resources><string name="app_name">Time Saver</string><string name="accessibility_description">Shows a short pause screen when selected apps open.</string></resources>
+<resources>
+    <string name="app_name">Time Saver</string>
+    <string name="accessibility_description">Shows a short pause before opening selected apps. System permission screens are ignored.</string>
+</resources>
