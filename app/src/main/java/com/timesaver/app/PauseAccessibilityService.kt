@@ -86,16 +86,15 @@ class PauseAccessibilityService : AccessibilityService() {
             if (!pauseStartedForEntry) {
                 pauseStartedForEntry = true
 
-                // Move away from the target immediately. The user stays on the
-                // launcher with the opaque pause screen until they press Continue.
-                performGlobalAction(GLOBAL_ACTION_HOME)
-
+                // Cover the target app immediately, then move to the launcher.
+                // The user never sees or interacts with the target while waiting.
                 if (!showPause()) {
                     pendingLaunchPackage = null
                     pauseStartedForEntry = false
                     activeTargetPackage = null
                 } else {
                     recordPause(prefs)
+                    performGlobalAction(GLOBAL_ACTION_HOME)
                 }
             }
         } else {
