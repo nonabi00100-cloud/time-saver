@@ -435,8 +435,9 @@ class MainActivity : Activity() {
         val value = makeText("$current сек", 22f, seasonPalette.accent, true)
         value.setPadding(0, dp(7), 0, dp(4))
         card.addView(value)
-        card.addView(makeText("Перед продолжением приложение подождёт выбранное время.", 11f, seasonPalette.secondary))
-            .apply { setPadding(0, 0, 0, dp(7)) }
+        val hintText = makeText("Перед продолжением приложение подождёт выбранное время.", 11f, seasonPalette.secondary)
+        hintText.setPadding(0, 0, 0, dp(7))
+        card.addView(hintText)
         val seek = SeekBar(this).apply {
             max = 59
             progress = current - 1
@@ -647,128 +648,6 @@ class MainActivity : Activity() {
 
     private fun formatTime(totalMinutes: Int): String =
         String.format("%02d:%02d", totalMinutes / 60, totalMinutes % 60)
-
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(13), dp(14), dp(13))
-            background = rounded(seasonPalette.panel, 16, seasonPalette.border)
-        }
-        card.addView(makeText("Длительность паузы", 13f, seasonPalette.primary, true))
-        card.addView(makeText("После отсчёта появится кнопка продолжения", 11f, seasonPalette.secondary).apply {
-            setPadding(0, dp(3), 0, dp(10))
-        })
-        durationChoices = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        card.addView(durationChoices)
-        renderDurationChoices()
-        return card
-    }
-
-    private fun renderDurationChoices() {
-        if (!::durationChoices.isInitialized) return
-        durationChoices.removeAllViews()
-        val current = prefs.getInt("pause_seconds", 5)
-        listOf(3, 5, 10).forEach { seconds ->
-            val active = current == seconds
-            val chip = TextView(this).apply {
-                text = seconds.toString() + " сек"
-                textSize = 13f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(if (active) Color.rgb(9, 25, 24) else seasonPalette.secondary)
-                background = rounded(
-                    if (active) seasonPalette.accent else Color.rgb(24, 39, 46),
-                    12,
-                    if (active) seasonPalette.accent else seasonPalette.border
-                )
-                isClickable = true
-                setPadding(dp(18), dp(11), dp(18), dp(11))
-                setOnClickListener {
-                    prefs.edit().putInt("pause_seconds", seconds).apply()
-                    renderDurationChoices()
-                }
-            }
-            val params = LinearLayout.LayoutParams(0, -2, 1f)
-            if (seconds != 3) params.marginStart = dp(8)
-            durationChoices.addView(chip, params)
-        }
-    }
-
-    private fun renderAppList(query: String) {
-        if (!::appList.isInitialized) return
-        appList.removeAllViews()
-        val needle = query.trim().lowercase()
-        val visible = appEntries.filter { it.label.lowercase().contains(needle) }
-        if (visible.isEmpty()) {
-            val empty = makeText(
-                if (needle.isEmpty()) "На устройстве не найдено приложений с ярлыками." else "Ничего не найдено.",
-                13f,
-                seasonPalette.secondary
-            )
-            empty.gravity = Gravity.CENTER
-            empty.setPadding(dp(12), dp(26), dp(12), dp(26))
-            appList.addView(empty)
-            return
-        }
-
-        visible.forEachIndexed { index, entry ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = rounded(seasonPalette.panel, 16, seasonPalette.border)
-                isClickable = true
-            }
-            val icon = ImageView(this).apply {
-                setImageDrawable(entry.icon)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-            }
-            row.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)))
-
-            val labels = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(11), 0, dp(8), 0)
-            }
-            labels.addView(makeText(entry.label, 14f, seasonPalette.primary, true).apply {
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            })
-            val detail = makeText(
-                if (entry.packageName in selectedApps) "Пауза включена" else "Без паузы",
-                11f,
-                if (entry.packageName in selectedApps) seasonPalette.accent else seasonPalette.secondary
-            )
-            labels.addView(detail)
-            row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-
-            val check = CheckBox(this).apply {
-                isChecked = entry.packageName in selectedApps
-                buttonTintList = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(seasonPalette.accent, Color.rgb(91, 115, 123))
-                )
-                setOnCheckedChangeListener { _, checked ->
-                    if (checked) selectedApps.add(entry.packageName)
-                    else selectedApps.remove(entry.packageName)
-                    prefs.edit().putStringSet("apps", selectedApps.toSet()).apply()
-                    detail.text = if (checked) "Пауза включена" else "Без паузы"
-                    detail.setTextColor(if (checked) seasonPalette.accent else seasonPalette.secondary)
-                    updateSelectedCount()
-                }
-            }
-            row.addView(check, LinearLayout.LayoutParams(dp(42), dp(48)))
-            row.setOnClickListener { check.isChecked = !check.isChecked }
-
-            val params = LinearLayout.LayoutParams(-1, -2)
-            if (index > 0) params.topMargin = dp(8)
-            appList.addView(row, params)
-            row.alpha = 0f
-            row.translationY = dp(8).toFloat()
-            row.animate().alpha(1f).translationY(0f).setStartDelay((index * 24L).coerceAtMost(180L)).setDuration(240L).setInterpolator(DecelerateInterpolator()).start()
-        }
-    }
 
     private fun updateSelectedCount() {
         if (::selectedCount.isInitialized) {
