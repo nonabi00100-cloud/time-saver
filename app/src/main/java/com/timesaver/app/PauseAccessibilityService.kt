@@ -24,9 +24,10 @@ class PauseAccessibilityService : AccessibilityService() {
     private var pauseStartedForEntry = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val accessibilityEvent = event ?: return
+        if (accessibilityEvent.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
-        val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
+        val pkg = accessibilityEvent.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         if (isTransientSystemWindow(pkg)) return
 
         val selected = getSharedPreferences("shield", MODE_PRIVATE)
