@@ -10,7 +10,6 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -18,17 +17,21 @@ class PauseAccessibilityService : AccessibilityService() {
     private var overlay: LinearLayout? = null
     private var timer: CountDownTimer? = null
 
-    // One pause per visit to a selected app. Activity changes inside the same
-    // app must not start another countdown.
+    // Keep one pause session alive while system permission screens are opened.
     private var activeTargetPackage: String? = null
     private var pauseStartedForEntry = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val accessibilityEvent = event ?: return
-        if (accessibilityEvent.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val e = event ?: return
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            e.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) return
 
-        val pkg = accessibilityEvent.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
-        if (isTransientSystemWindow(pkg)) return
+        val pkg = e.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
+
+        // Our own accessibility overlay and Android's temporary system surfaces
+        // must not be interpreted as leaving the selected application.
+        if (isTemporaryWindow(pkg)) return
 
         val selected = getSharedPreferences("shield", MODE_PRIVATE)
             .getStringSet("apps", emptySet())
@@ -42,24 +45,29 @@ class PauseAccessibilityService : AccessibilityService() {
             }
 
             if (!pauseStartedForEntry) {
-                // Set the guard before adding the overlay so repeated events
-                // cannot create multiple timers.
                 pauseStartedForEntry = true
-                if (!showPause()) {
-                    pauseStartedForEntry = false
-                }
+                if (!showPause()) pauseStartedForEntry = false
             }
         } else {
-            // The user left the selected app. Remove the pause screen and
-            // cancel its countdown immediately.
+            // A real app switch or return to the launcher ends the session.
             clearCurrentSession()
         }
     }
 
-    private fun isTransientSystemWindow(pkg: String): Boolean {
-        if (pkg == "com.android.systemui" || pkg == "android") return true
+    private fun isTemporaryWindow(pkg: String): Boolean {
+        val systemPackages = setOf(
+            packageName,
+            "android",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.samsung.android.permissioncontroller",
+            "com.samsung.android.settings"
+        )
+        if (pkg in systemPackages) return true
 
-        // Opening the keyboard is not the same as leaving the selected app.
+        // The keyboard is displayed on top of the selected app, not instead of it.
         val inputMethods = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
         return runCatching {
             inputMethods?.enabledInputMethodList?.any { it.packageName == pkg } == true
@@ -73,56 +81,107 @@ class PauseAccessibilityService : AccessibilityService() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(30, 48, 30, 48)
-            background = GradientDrawable().apply { setColor(Color.rgb(13, 25, 29)) }
+            setPadding(dp(28), dp(38), dp(28), dp(38))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(10, 18, 22), Color.rgb(13, 30, 34))
+            )
         }
 
+        val brand = TextView(this).apply {
+            text = "TIME SAVER"
+            textSize = 12f
+            letterSpacing = 0.18f
+            setTextColor(Color.rgb(103, 226, 190))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        }
         val title = TextView(this).apply {
             text = "Сделай паузу"
             textSize = 30f
-            setTextColor(Color.WHITE)
+            setTextColor(Color.rgb(242, 248, 247))
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, dp(8))
         }
         val hint = TextView(this).apply {
-            text = "Ты действительно хочешь открыть это приложение?"
-            textSize = 17f
-            setTextColor(Color.LTGRAY)
+            text = "Ты открыл выбранное приложение. Остановись на несколько секунд и реши, действительно ли оно тебе сейчас нужно."
+            textSize = 15f
+            setTextColor(Color.rgb(151, 174, 181))
             gravity = Gravity.CENTER
-            setPadding(0, 20, 0, 28)
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(0, 0, 0, dp(28))
         }
+
+        val seconds = getSharedPreferences("shield", MODE_PRIVATE)
+            .getInt("pause_seconds", 5)
+            .coerceIn(3, 10)
         val countdown = TextView(this).apply {
-            textSize = 56f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
+            text = seconds.toString()
+            textSize = 54f
+            setTextColor(Color.rgb(242, 248, 247))
             typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(20, 42, 47))
+                setStroke(dp(2), Color.rgb(103, 226, 190))
+            }
         }
-        val back = Button(this).apply {
+        root.addView(brand)
+        root.addView(title)
+        root.addView(hint)
+        root.addView(countdown, LinearLayout.LayoutParams(dp(142), dp(142)).apply {
+            gravity = Gravity.CENTER
+        })
+
+        val timerHint = TextView(this).apply {
+            text = "Секунд до продолжения"
+            textSize = 12f
+            setTextColor(Color.rgb(151, 174, 181))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(13), 0, dp(25))
+        }
+        root.addView(timerHint)
+
+        val proceed = TextView(this).apply {
+            text = "Продолжить"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(9, 25, 24))
+            background = rounded(Color.rgb(103, 226, 190), 16)
+            isEnabled = false
+            alpha = 0.42f
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setOnClickListener { removeOverlay() }
+        }
+        root.addView(proceed, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(8)
+        })
+
+        val back = TextView(this).apply {
             text = "Вернуться назад"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(212, 225, 225))
+            background = rounded(Color.rgb(25, 42, 48), 16, Color.rgb(48, 69, 76))
+            setPadding(dp(16), dp(15), dp(16), dp(15))
             setOnClickListener {
                 clearCurrentSession()
                 performGlobalAction(GLOBAL_ACTION_HOME)
             }
         }
-        val proceed = Button(this).apply {
-            text = "Продолжить"
-            isEnabled = false
-            alpha = .5f
-            setOnClickListener { removeOverlay() }
-        }
-
-        root.addView(title)
-        root.addView(hint)
-        root.addView(countdown)
-        root.addView(proceed, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
-        root.addView(back, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
+        root.addView(back, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(10)
+        })
 
         val params = WindowManager.LayoutParams(
             -1,
             -1,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -132,13 +191,14 @@ class PauseAccessibilityService : AccessibilityService() {
         if (!added) return false
 
         overlay = root
-        timer = object : CountDownTimer(5000, 1000) {
+        timer = object : CountDownTimer(seconds * 1000L, 1000L) {
             override fun onTick(ms: Long) {
-                countdown.text = ((ms + 999) / 1000).toString()
+                countdown.text = ((ms + 999L) / 1000L).toString()
             }
 
             override fun onFinish() {
                 countdown.text = "✓"
+                timerHint.text = "Пауза завершена"
                 proceed.isEnabled = true
                 proceed.alpha = 1f
             }
@@ -165,6 +225,17 @@ class PauseAccessibilityService : AccessibilityService() {
         activeTargetPackage = null
         pauseStartedForEntry = false
     }
+
+    private fun rounded(fill: Int, radius: Int, stroke: Int? = null): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != null) setStroke(dp(1), stroke)
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 
     override fun onInterrupt() {
         clearCurrentSession()
