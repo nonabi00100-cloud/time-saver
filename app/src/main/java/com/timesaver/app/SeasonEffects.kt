@@ -12,14 +12,17 @@ import android.widget.ScrollView
 import kotlin.math.PI
 import kotlin.math.sin
 
-private class SeasonParticleRenderer(private val palette: SeasonTheme.Palette) {
+private class SeasonParticleRenderer(
+    private val palette: SeasonTheme.Palette,
+    private val density: Float
+) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val startTime = SystemClock.uptimeMillis()
-    private val particles = List(38) { index ->
+    private val particles = List(58) { index ->
         Particle(
             x = ((index * 0.61803398875) % 1.0).toFloat(),
             y = ((index * 0.7548776662 + 0.13) % 1.0).toFloat(),
-            size = 1.1f + ((index * 17) % 9) * 0.34f,
+            size = (1.3f + ((index * 17) % 9) * 0.34f) * density,
             speed = 0.65f + ((index * 11) % 13) / 10f,
             phase = index * 1.71f
         )
@@ -46,8 +49,8 @@ private class SeasonParticleRenderer(private val palette: SeasonTheme.Palette) {
 
     private fun drawSnow(canvas: Canvas, w: Float, h: Float, time: Float) {
         particles.forEachIndexed { index, item ->
-            val y = ((item.y * (h + 24f) + time * (17f + item.speed * 13f)) % (h + 24f)) - 12f
-            val drift = sin(time * (0.65f + item.speed * 0.13f) + item.phase) * (7f + item.size * 2.8f)
+            val y = ((item.y * (h + 24f) + time * (38f + item.speed * 24f) * density) % (h + 24f)) - 12f
+            val drift = sin(time * (0.65f + item.speed * 0.13f) + item.phase) * (7f + item.size * 0.9f) * density
             val x = item.x * w + drift
             val alpha = (90 + (sin(time * 1.3f + item.phase) * 35f).toInt()).coerceIn(48, 150)
             paint.color = Color.argb(alpha, 226, 241, 255)
@@ -63,8 +66,8 @@ private class SeasonParticleRenderer(private val palette: SeasonTheme.Palette) {
             Color.rgb(174, 218, 174)
         )
         particles.forEachIndexed { index, item ->
-            val y = ((item.y * (h + 24f) + time * (10f + item.speed * 9f)) % (h + 24f)) - 12f
-            val x = item.x * w + sin(time * 0.8f + item.phase) * (9f + item.size * 2f)
+            val y = ((item.y * (h + 24f) + time * (16f + item.speed * 13f) * density) % (h + 24f)) - 12f
+            val x = item.x * w + sin(time * 0.8f + item.phase) * (9f + item.size * 0.7f) * density
             paint.color = colors[index % colors.size]
             paint.alpha = 85 + (index % 5) * 12
             paint.style = Paint.Style.FILL
@@ -81,14 +84,14 @@ private class SeasonParticleRenderer(private val palette: SeasonTheme.Palette) {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.4f
         paint.color = Color.argb(28, 255, 220, 137)
-        canvas.drawCircle(sunX, sunY, 24f + sin(time * 0.5f) * 2f, paint)
+        canvas.drawCircle(sunX, sunY, (24f + sin(time * 0.5f) * 2f) * density, paint)
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(20, 255, 220, 137)
-        canvas.drawCircle(sunX, sunY, 17f, paint)
+        canvas.drawCircle(sunX, sunY, 17f * density, paint)
 
         particles.forEachIndexed { index, item ->
-            val y = ((item.y * (h + 18f) - time * (5f + item.speed * 5f)) % (h + 18f) + (h + 18f)) % (h + 18f) - 9f
-            val x = item.x * w + sin(time * 0.45f + item.phase) * 8f
+            val y = ((item.y * (h + 18f) - time * (8f + item.speed * 7f) * density) % (h + 18f) + (h + 18f)) % (h + 18f) - 9f
+            val x = item.x * w + sin(time * 0.45f + item.phase) * 8f * density
             val alpha = (50 + (sin(time + item.phase) * 25f).toInt()).coerceIn(20, 85)
             paint.color = Color.argb(alpha, 255, 225, 160)
             canvas.drawCircle(x, y, item.size * 0.65f, paint)
@@ -102,8 +105,8 @@ private class SeasonParticleRenderer(private val palette: SeasonTheme.Palette) {
             Color.rgb(225, 177, 91)
         )
         particles.forEachIndexed { index, item ->
-            val y = ((item.y * (h + 26f) + time * (13f + item.speed * 9f)) % (h + 26f)) - 13f
-            val x = item.x * w + sin(time * 0.75f + item.phase) * (10f + item.size * 2f)
+            val y = ((item.y * (h + 26f) + time * (20f + item.speed * 13f) * density) % (h + 26f)) - 13f
+            val x = item.x * w + sin(time * 0.75f + item.phase) * (10f + item.size * 0.7f) * density
             paint.color = colors[index % colors.size]
             paint.alpha = 78 + (index % 5) * 12
             paint.style = Paint.Style.FILL
@@ -123,7 +126,7 @@ class SeasonalEffectsScrollView(
     context: Context,
     private val palette: SeasonTheme.Palette
 ) : ScrollView(context) {
-    private val renderer = SeasonParticleRenderer(palette)
+    private val renderer = SeasonParticleRenderer(palette, resources.displayMetrics.density)
 
     init {
         setWillNotDraw(false)
@@ -143,7 +146,7 @@ class SeasonalEffectsLinearLayout(
     context: Context,
     private val palette: SeasonTheme.Palette
 ) : LinearLayout(context) {
-    private val renderer = SeasonParticleRenderer(palette)
+    private val renderer = SeasonParticleRenderer(palette, resources.displayMetrics.density)
 
     init {
         setWillNotDraw(false)
@@ -162,7 +165,7 @@ class SeasonalParticlesView(
     context: Context,
     palette: SeasonTheme.Palette
 ) : View(context) {
-    private val renderer = SeasonParticleRenderer(palette)
+    private val renderer = SeasonParticleRenderer(palette, resources.displayMetrics.density)
 
     init {
         setWillNotDraw(false)
