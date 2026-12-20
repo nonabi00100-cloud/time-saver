@@ -6,6 +6,9 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.CountDownTimer
+import android.os.VibrationEffect
+import android.os.Vibrator
+import java.util.Calendar
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -15,6 +18,7 @@ import android.widget.TextView
 
 class PauseAccessibilityService : AccessibilityService() {
     private var overlay: LinearLayout? = null
+    private var desktopEffectsOverlay: SeasonalParticlesView? = null
     private var timer: CountDownTimer? = null
 
     // Keep one pause session alive while system permission screens are opened.
@@ -29,16 +33,32 @@ class PauseAccessibilityService : AccessibilityService() {
 
         val pkg = e.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
 
+        val prefs = getSharedPreferences("shield", MODE_PRIVATE)
+
+        // Draw seasonal particles over the launcher itself. This is a transparent,
+        // non-touchable accessibility layer, so wallpaper and icon taps still work.
+        if (isHomeLauncher(pkg)) {
+            clearCurrentSession()
+            if (prefs.getBoolean("desktop_effects_enabled", true)) showDesktopEffects()
+            else removeDesktopEffects()
+            return
+        }
+
+        removeDesktopEffects()
+
         // Our own accessibility overlay and Android's temporary system surfaces
         // must not be interpreted as leaving the selected application.
         if (isTemporaryWindow(pkg)) return
 
-        val selected = getSharedPreferences("shield", MODE_PRIVATE)
-            .getStringSet("apps", emptySet())
+        val selected = prefs.getStringSet("apps", emptySet())
             ?.toSet()
             ?: emptySet()
 
         if (pkg in selected) {
+            if (!isWithinSchedule(prefs)) {
+                if (activeTargetPackage != null) clearCurrentSession()
+                return
+            }
             if (activeTargetPackage != pkg) {
                 clearCurrentSession()
                 activeTargetPackage = pkg
@@ -46,12 +66,88 @@ class PauseAccessibilityService : AccessibilityService() {
 
             if (!pauseStartedForEntry) {
                 pauseStartedForEntry = true
-                if (!showPause()) pauseStartedForEntry = false
+                if (!showPause()) {
+                    pauseStartedForEntry = false
+                } else {
+                    recordPause(prefs)
+                }
             }
         } else {
             // A real app switch or return to the launcher ends the session.
             clearCurrentSession()
         }
+    }
+
+    private fun isHomeLauncher(pkg: String): Boolean {
+        return runCatching {
+            val homeIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_HOME)
+            val homePackage = packageManager.resolveActivity(
+                homeIntent,
+                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+            )?.activityInfo?.packageName
+            homePackage == pkg
+        }.getOrDefault(false)
+    }
+
+    private fun showDesktopEffects() {
+        if (desktopEffectsOverlay != null) return
+        val view = SeasonalParticlesView(this, SeasonTheme.current())
+        val params = WindowManager.LayoutParams(
+            -1,
+            -1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            alpha = 1f
+        }
+        view.alpha = 0f
+        val added = runCatching {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).addView(view, params)
+        }.isSuccess
+        if (!added) return
+        desktopEffectsOverlay = view
+        view.animate().alpha(1f).setDuration(450L).start()
+    }
+
+    private fun removeDesktopEffects() {
+        val old = desktopEffectsOverlay ?: return
+        desktopEffectsOverlay = null
+        old.animate().cancel()
+        old.animate().alpha(0f).setDuration(180L).withEndAction {
+            runCatching {
+                (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(old)
+            }
+        }.start()
+    }
+
+    private fun isWithinSchedule(prefs: android.content.SharedPreferences): Boolean {
+        if (!prefs.getBoolean("schedule_enabled", false)) return true
+        val now = Calendar.getInstance()
+        val currentMinute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val start = prefs.getInt("schedule_start_minute", 8 * 60).coerceIn(0, 1439)
+        val end = prefs.getInt("schedule_end_minute", 22 * 60).coerceIn(0, 1439)
+        if (start == end) return true
+        return if (start < end) {
+            currentMinute in start until end
+        } else {
+            currentMinute >= start || currentMinute < end
+        }
+    }
+
+    private fun recordPause(prefs: android.content.SharedPreferences) {
+        val today = Calendar.getInstance().get(Calendar.YEAR) * 1000 +
+            Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+        val oldDay = prefs.getInt("pause_count_day", -1)
+        val oldCount = if (oldDay == today) prefs.getInt("pause_count", 0) else 0
+        prefs.edit()
+            .putInt("pause_count_day", today)
+            .putInt("pause_count", oldCount + 1)
+            .apply()
     }
 
     private fun isTemporaryWindow(pkg: String): Boolean {
@@ -106,7 +202,18 @@ class PauseAccessibilityService : AccessibilityService() {
             setPadding(0, dp(18), 0, dp(8))
         }
         val hint = TextView(this).apply {
-            text = "Ты открыл выбранное приложение. Остановись на несколько секунд и реши, действительно ли оно тебе сейчас нужно."
+            val tips = listOf(
+                "Тебе действительно нужно открыть это приложение прямо сейчас?",
+                "Сделай вдох. Выбери, на что хочешь потратить внимание.",
+                "Проверь цель, с которой ты открыл телефон.",
+                "Несколько секунд паузы помогут принять осознанное решение.",
+                "Ты управляешь своим временем. Реши, что важно сейчас."
+            )
+            val prefs = getSharedPreferences("shield", MODE_PRIVATE)
+            val today = Calendar.getInstance().get(Calendar.YEAR) * 1000 + Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+            val count = if (prefs.getInt("pause_count_day", -1) == today) prefs.getInt("pause_count", 0) else 0
+            val goal = prefs.getInt("daily_goal", 10).coerceIn(1, 30)
+            text = tips[count % tips.size] + "\n\nСегодня: $count из $goal пауз"
             textSize = 15f
             setTextColor(palette.secondary)
             gravity = Gravity.CENTER
@@ -210,6 +317,14 @@ class PauseAccessibilityService : AccessibilityService() {
                 timerHint.text = "Пауза завершена"
                 proceed.isEnabled = true
                 proceed.alpha = 1f
+                if (getSharedPreferences("shield", MODE_PRIVATE).getBoolean("vibration_enabled", true)) {
+                    runCatching {
+                        val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
+                        if (vibrator.hasVibrator()) {
+                            vibrator.vibrate(VibrationEffect.createOneShot(180L, VibrationEffect.DEFAULT_AMPLITUDE))
+                        }
+                    }
+                }
             }
         }.start()
 
@@ -257,10 +372,12 @@ class PauseAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         clearCurrentSession()
+        removeDesktopEffects()
     }
 
     override fun onDestroy() {
         clearCurrentSession()
+        removeDesktopEffects()
         super.onDestroy()
     }
 }
