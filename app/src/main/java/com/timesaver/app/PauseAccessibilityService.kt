@@ -79,7 +79,7 @@ class PauseAccessibilityService : AccessibilityService() {
 
         val palette = SeasonTheme.current()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val root = LinearLayout(this).apply {
+        val root = SeasonalEffectsLinearLayout(this, palette).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(28), dp(38), dp(28), dp(38))
