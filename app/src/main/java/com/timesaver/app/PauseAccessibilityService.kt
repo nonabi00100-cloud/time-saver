@@ -66,7 +66,6 @@ class PauseAccessibilityService : AccessibilityService() {
                     activePackage == unpausedPackage &&
                     activePackage in socialPackages &&
                     prefs.getBoolean("social_limit_enabled", false) &&
-                    overrideUntil > 0L &&
                     System.currentTimeMillis() >= overrideUntil
                 ) {
                     val limit = prefs.getInt("social_limit_minutes", 90).coerceIn(15, 240) * 60_000L
