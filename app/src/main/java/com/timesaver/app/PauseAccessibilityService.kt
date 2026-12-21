@@ -43,16 +43,13 @@ class PauseAccessibilityService : AccessibilityService() {
         // Draw seasonal particles over the launcher itself. This is a transparent,
         // non-touchable accessibility layer, so wallpaper and icon taps still work.
         if (isHomeLauncher(pkg)) {
-            // Returning to Home ends the authorization/cancellation window.
-            unpausedPackage = null
-            ignoredPackageUntilExit = null
-
-            // While confirmation is pending, keep the timer visible over Home.
+            // Keep the authorized app remembered while Android shows Home
+            // or Recent Apps. Returning to the same task must not start a
+            // second pause. A different real app clears authorization below.
             if (pendingLaunchPackage != null) {
                 removeDesktopEffects()
                 return
             }
-            clearCurrentSession()
             if (prefs.getBoolean("desktop_effects_enabled", true)) showDesktopEffects()
             else removeDesktopEffects()
             return
