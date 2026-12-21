@@ -75,13 +75,23 @@ class PauseAccessibilityService : AccessibilityService() {
                         pendingLaunchPackage = activePackage
                         activeTargetPackage = activePackage
                         pauseStartedForEntry = true
-                        unpausedPackage = null
+                        clearPackageAuthorization()
                         if (showSocialLimit(used, limit)) {
                             performGlobalAction(GLOBAL_ACTION_HOME)
                         } else {
                             clearCurrentSession()
                         }
                     }
+                }
+            }
+
+            // Keep the authorization alive only while the same app is active.
+            // When Home or another app becomes foreground, this stops renewing
+            // and the 30-minute grace period starts to expire.
+            if (power?.isInteractive != false) {
+                val activePackageNow = currentForegroundPackage
+                if (activePackageNow != null && activePackageNow == unpausedPackage) {
+                    authorizePackage(activePackageNow)
                 }
             }
             reminderHandler.postDelayed(this, 30_000L)
@@ -361,7 +371,7 @@ class PauseAccessibilityService : AccessibilityService() {
             pauseStartedForEntry = false
             removeOverlay()
         }.onFailure {
-            unpausedPackage = null
+            clearPackageAuthorization()
             Toast.makeText(this, "Не удалось открыть приложение.", Toast.LENGTH_SHORT).show()
         }
     }
@@ -652,7 +662,7 @@ class PauseAccessibilityService : AccessibilityService() {
             pauseStartedForEntry = false
             removeOverlay()
         }.onFailure {
-            unpausedPackage = null
+            clearPackageAuthorization()
             android.widget.Toast.makeText(
                 this,
                 "Не удалось открыть приложение. Попробуй нажать ещё раз.",
