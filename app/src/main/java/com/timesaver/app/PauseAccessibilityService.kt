@@ -31,6 +31,7 @@ class PauseAccessibilityService : AccessibilityService() {
     private var pendingLaunchPackage: String? = null
     // Keep an app authorized for the whole foreground session, not one event only.
     private var unpausedPackage: String? = null
+    private var unpausedUntilMillis = 0L
     // Prevent a cancelled launch from immediately reopening the pause screen.
     private var ignoredPackageUntilExit: String? = null
     private var phoneSessionStartedAt = 0L
@@ -89,15 +90,48 @@ class PauseAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        restorePackageAuthorization()
         reminderHandler.removeCallbacks(reminderRunnable)
         reminderHandler.postDelayed(reminderRunnable, 30_000L)
     }
 
+    private fun restorePackageAuthorization() {
+        val prefs = getSharedPreferences("shield", MODE_PRIVATE)
+        val savedPackage = prefs.getString("authorized_package", null)
+        val savedUntil = prefs.getLong("authorized_until", 0L)
+        if (!savedPackage.isNullOrBlank() && savedUntil > System.currentTimeMillis()) {
+            unpausedPackage = savedPackage
+            unpausedUntilMillis = savedUntil
+        } else {
+            clearPackageAuthorization()
+        }
+    }
+
+    private fun authorizePackage(pkg: String) {
+        val expiry = System.currentTimeMillis() + 30L * 60L * 1000L
+        unpausedPackage = pkg
+        unpausedUntilMillis = expiry
+        getSharedPreferences("shield", MODE_PRIVATE).edit()
+            .putString("authorized_package", pkg)
+            .putLong("authorized_until", expiry)
+            .apply()
+    }
+
+    private fun clearPackageAuthorization() {
+        unpausedPackage = null
+        unpausedUntilMillis = 0L
+        getSharedPreferences("shield", MODE_PRIVATE).edit()
+            .remove("authorized_package")
+            .remove("authorized_until")
+            .apply()
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
-        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            e.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        ) return
+        // Only a window-state change identifies a foreground app transition.
+        // WINDOWS_CHANGED also fires for secondary windows and caused false
+        // re-entry pauses while Android was showing Recents or app overlays.
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
         val pkg = e.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
 
@@ -133,8 +167,16 @@ class PauseAccessibilityService : AccessibilityService() {
 
         // Stay unpaused for every event from the authorized app until the user
         // really switches away. Android sends several window events per launch.
-        if (pkg == unpausedPackage || pkg == ignoredPackageUntilExit) return
-        if (unpausedPackage != null) unpausedPackage = null
+        if (unpausedPackage != null && unpausedUntilMillis <= System.currentTimeMillis()) {
+            clearPackageAuthorization()
+        }
+        if (pkg == unpausedPackage) {
+            // Refresh the grace period while the authorized app is foreground.
+            authorizePackage(pkg)
+            return
+        }
+        if (pkg == ignoredPackageUntilExit) return
+        if (unpausedPackage != null) clearPackageAuthorization()
         if (ignoredPackageUntilExit != null) ignoredPackageUntilExit = null
 
         val selected = prefs.getStringSet("apps", emptySet())
@@ -307,7 +349,7 @@ class PauseAccessibilityService : AccessibilityService() {
         getSharedPreferences("shield", MODE_PRIVATE).edit()
             .putLong("social_override_until", System.currentTimeMillis() + 5 * 60_000L)
             .apply()
-        unpausedPackage = targetPackage
+        authorizePackage(targetPackage)
         launchIntent.addFlags(
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                 android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
@@ -598,7 +640,7 @@ class PauseAccessibilityService : AccessibilityService() {
 
         // Authorize this package before starting it. Keep the authorization
         // until Home or another real app becomes foreground.
-        unpausedPackage = targetPackage
+        authorizePackage(targetPackage)
         launchIntent.addFlags(
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                 android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
@@ -641,12 +683,12 @@ class PauseAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun clearCurrentSession() {
+    private fun clearCurrentSession(clearAuthorization: Boolean = true) {
         removeOverlay()
         activeTargetPackage = null
         pauseStartedForEntry = false
         pendingLaunchPackage = null
-        unpausedPackage = null
+        if (clearAuthorization) clearPackageAuthorization()
         ignoredPackageUntilExit = null
     }
 
@@ -665,7 +707,9 @@ class PauseAccessibilityService : AccessibilityService() {
         reminderHandler.removeCallbacks(reminderRunnable)
         phoneSessionStartedAt = 0L
         currentForegroundPackage = null
-        clearCurrentSession()
+        // Android may reconnect the accessibility service while the protected
+        // app remains open. Preserve authorization across that reconnect.
+        clearCurrentSession(clearAuthorization = false)
         removeDesktopEffects()
     }
 
@@ -673,7 +717,7 @@ class PauseAccessibilityService : AccessibilityService() {
         reminderHandler.removeCallbacks(reminderRunnable)
         phoneSessionStartedAt = 0L
         currentForegroundPackage = null
-        clearCurrentSession()
+        clearCurrentSession(clearAuthorization = false)
         removeDesktopEffects()
         super.onDestroy()
     }
