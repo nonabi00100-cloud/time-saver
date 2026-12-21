@@ -36,11 +36,19 @@ private class SeasonParticleRenderer(
         val phase: Float
     )
 
-    fun draw(canvas: Canvas, width: Int, height: Int) {
+    fun draw(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        decorateDesktop: Boolean = false
+    ) {
         if (width <= 0 || height <= 0) return
         val time = (SystemClock.uptimeMillis() - startTime) / 1000f
         when (palette.season) {
-            "winter" -> drawSnow(canvas, width.toFloat(), height.toFloat(), time)
+            "winter" -> {
+                drawSnow(canvas, width.toFloat(), height.toFloat(), time)
+                if (decorateDesktop) drawWinterDecorations(canvas, width.toFloat(), height.toFloat(), time)
+            }
             "spring" -> drawPetals(canvas, width.toFloat(), height.toFloat(), time)
             "summer" -> drawSunDust(canvas, width.toFloat(), height.toFloat(), time)
             else -> drawLeaves(canvas, width.toFloat(), height.toFloat(), time)
@@ -57,6 +65,187 @@ private class SeasonParticleRenderer(
             paint.style = Paint.Style.FILL
             canvas.drawCircle(x, y, item.size * if (index % 7 == 0) 1.35f else 0.72f, paint)
         }
+    }
+
+    private fun drawWinterDecorations(canvas: Canvas, w: Float, h: Float, time: Float) {
+        drawGarland(canvas, w, time)
+        drawFlyingSleigh(canvas, w, h, time)
+        drawSnowdrifts(canvas, w, h, time)
+    }
+
+    private fun drawGarland(canvas: Canvas, w: Float, time: Float) {
+        val d = density
+        val cord = android.graphics.Path().apply {
+            moveTo(0f, 25f * d)
+            cubicTo(w * 0.24f, 69f * d, w * 0.76f, 69f * d, w, 25f * d)
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2.2f * d
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = Color.rgb(45, 78, 66)
+        canvas.drawPath(cord, paint)
+
+        val bulbs = intArrayOf(
+            Color.rgb(255, 91, 91),
+            Color.rgb(255, 211, 112),
+            Color.rgb(126, 223, 164),
+            Color.rgb(129, 188, 255)
+        )
+        for (index in 0..17) {
+            val t = index / 17f
+            val x = w * t
+            val y = (25f + sin(t * PI).toFloat() * 32f) * d
+            val color = bulbs[index % bulbs.size]
+            val glow = 0.62f + 0.38f * ((sin(time * 2.1f + index * 1.7f).toFloat() + 1f) / 2f)
+            paint.color = Color.rgb(70, 91, 78)
+            paint.strokeWidth = 1.2f * d
+            canvas.drawLine(x, y, x, y + 4f * d, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb((44 * glow).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawCircle(x, y + 6f * d, 6f * d, paint)
+            paint.color = Color.argb((235 * glow).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawCircle(x, y + 6f * d, 2.6f * d, paint)
+            paint.color = Color.argb(225, 255, 255, 255)
+            canvas.drawCircle(x - 0.8f * d, y + 5.2f * d, 0.7f * d, paint)
+            paint.style = Paint.Style.STROKE
+        }
+        paint.style = Paint.Style.FILL
+    }
+
+    private fun drawSnowdrifts(canvas: Canvas, w: Float, h: Float, time: Float) {
+        val depth = (7f + (time * 0.035f).coerceAtMost(27f)) * density
+        val back = android.graphics.Path().apply {
+            moveTo(0f, h - depth * 0.45f)
+            cubicTo(w * 0.16f, h - depth * 1.28f, w * 0.27f, h - depth * 0.48f, w * 0.43f, h - depth * 0.88f)
+            cubicTo(w * 0.62f, h - depth * 1.22f, w * 0.80f, h - depth * 0.52f, w, h - depth * 0.88f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(238, 226, 239, 251)
+        canvas.drawPath(back, paint)
+
+        val front = android.graphics.Path().apply {
+            moveTo(0f, h - depth * 0.22f)
+            cubicTo(w * 0.20f, h - depth * 0.68f, w * 0.34f, h - depth * 0.24f, w * 0.52f, h - depth * 0.50f)
+            cubicTo(w * 0.72f, h - depth * 0.70f, w * 0.86f, h - depth * 0.30f, w, h - depth * 0.47f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        paint.color = Color.argb(220, 246, 250, 255)
+        canvas.drawPath(front, paint)
+    }
+
+    private fun drawFlyingSleigh(canvas: Canvas, w: Float, h: Float, time: Float) {
+        val cycle = 96f
+        val duration = 9f
+        val phase = time % cycle
+        if (phase > duration) return
+        val progress = phase / duration
+        val d = density
+        val x = -166f * d + (w + 332f * d) * progress
+        val y = h * 0.19f + sin(progress * PI.toFloat() * 2f) * 8f * d
+
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.scale(d, d)
+
+        val rope = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(220, 190, 133)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawLine(-78f, 18f, -55f, 14f, rope)
+        canvas.drawLine(-55f, 14f, -29f, 18f, rope)
+
+        drawReindeer(canvas, -58f, 0f, false)
+        drawReindeer(canvas, -29f, -1.5f, false)
+        drawReindeer(canvas, 0f, 0f, true)
+
+        val sleighPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        sleighPaint.color = Color.rgb(166, 48, 53)
+        val body = android.graphics.Path().apply {
+            moveTo(-111f, 13f)
+            lineTo(-81f, 13f)
+            lineTo(-84f, 23f)
+            cubicTo(-89f, 28f, -102f, 28f, -109f, 22f)
+            close()
+        }
+        canvas.drawPath(body, sleighPaint)
+
+        sleighPaint.color = Color.rgb(232, 194, 119)
+        sleighPaint.style = Paint.Style.STROKE
+        sleighPaint.strokeWidth = 2f
+        val runner = android.graphics.Path().apply {
+            moveTo(-113f, 25f)
+            cubicTo(-106f, 31f, -87f, 31f, -78f, 24f)
+            cubicTo(-75f, 20f, -78f, 18f, -81f, 20f)
+        }
+        canvas.drawPath(runner, sleighPaint)
+
+        sleighPaint.style = Paint.Style.FILL
+        sleighPaint.color = Color.rgb(237, 202, 166)
+        canvas.drawCircle(-96f, 8f, 4f, sleighPaint)
+        sleighPaint.color = Color.rgb(176, 54, 48)
+        val hat = android.graphics.Path().apply {
+            moveTo(-100f, 6f)
+            lineTo(-94f, -1f)
+            lineTo(-91f, 7f)
+            close()
+        }
+        canvas.drawPath(hat, sleighPaint)
+        sleighPaint.color = Color.rgb(250, 235, 213)
+        canvas.drawCircle(-101f, 18f, 4f, sleighPaint)
+        canvas.restore()
+    }
+
+    private fun drawReindeer(canvas: Canvas, x: Float, y: Float, redNose: Boolean) {
+        paint.color = Color.rgb(185, 143, 91)
+        paint.style = Paint.Style.FILL
+        canvas.drawOval(RectF(x, y + 7f, x + 22f, y + 15f), paint)
+
+        val neck = android.graphics.Path().apply {
+            moveTo(x + 15f, y + 10f)
+            lineTo(x + 20f, y + 3f)
+            lineTo(x + 24f, y + 4f)
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.strokeCap = Paint.Cap.ROUND
+        canvas.drawPath(neck, paint)
+        paint.style = Paint.Style.FILL
+        canvas.drawOval(RectF(x + 20f, y + 1f, x + 28f, y + 7f), paint)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1.7f
+        canvas.drawLine(x + 4f, y + 13f, x + 3f, y + 22f, paint)
+        canvas.drawLine(x + 9f, y + 14f, x + 10f, y + 22f, paint)
+        canvas.drawLine(x + 17f, y + 13f, x + 18f, y + 22f, paint)
+        canvas.drawLine(x + 21f, y + 12f, x + 23f, y + 21f, paint)
+        canvas.drawLine(x + 1f, y + 9f, x - 3f, y + 6f, paint)
+
+        val antlers = android.graphics.Path().apply {
+            moveTo(x + 23f, y + 2f)
+            lineTo(x + 22f, y - 4f)
+            lineTo(x + 18f, y - 7f)
+            moveTo(x + 22f, y - 4f)
+            lineTo(x + 25f, y - 8f)
+            moveTo(x + 22f, y - 3f)
+            lineTo(x + 27f, y - 4f)
+        }
+        paint.color = Color.rgb(228, 205, 164)
+        paint.strokeWidth = 1.5f
+        canvas.drawPath(antlers, paint)
+
+        if (redNose) {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(231, 66, 66)
+            canvas.drawCircle(x + 28f, y + 4f, 1.6f, paint)
+        }
+        paint.style = Paint.Style.FILL
     }
 
     private fun drawPetals(canvas: Canvas, w: Float, h: Float, time: Float) {
@@ -176,7 +365,7 @@ class SeasonalParticlesView(
     }
 
     override fun onDraw(canvas: Canvas) {
-        renderer.draw(canvas, width, height)
+        renderer.draw(canvas, width, height, decorateDesktop = true)
         postInvalidateDelayed(34L)
     }
 }
