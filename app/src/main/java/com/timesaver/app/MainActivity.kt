@@ -312,7 +312,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen() {
-        val scroll = ScrollView(this).apply {
+        val scroll = SeasonalEffectsScrollView(this, seasonPalette).apply {
             isFillViewport = true
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
