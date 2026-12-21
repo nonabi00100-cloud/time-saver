@@ -34,6 +34,7 @@ class PauseAccessibilityService : AccessibilityService() {
     // Prevent a cancelled launch from immediately reopening the pause screen.
     private var ignoredPackageUntilExit: String? = null
     private var phoneSessionStartedAt = 0L
+    private var currentForegroundPackage: String? = null
     private val reminderHandler = Handler(Looper.getMainLooper())
     private val reminderRunnable = object : Runnable {
         override fun run() {
@@ -53,6 +54,33 @@ class PauseAccessibilityService : AccessibilityService() {
                         ).show()
                         // Start a new reminder interval so the message does not repeat every 30 seconds.
                         phoneSessionStartedAt = System.currentTimeMillis()
+                    }
+                }
+
+                // The optional five-minute extension is a real time window:
+                // if the app remains open after it expires, show the limit screen.
+                val activePackage = currentForegroundPackage
+                val socialPackages = prefs.getStringSet("social_apps", emptySet())?.toSet() ?: emptySet()
+                val overrideUntil = prefs.getLong("social_override_until", 0L)
+                if (activePackage != null &&
+                    activePackage == unpausedPackage &&
+                    activePackage in socialPackages &&
+                    prefs.getBoolean("social_limit_enabled", false) &&
+                    overrideUntil > 0L &&
+                    System.currentTimeMillis() >= overrideUntil
+                ) {
+                    val limit = prefs.getInt("social_limit_minutes", 90).coerceIn(15, 240) * 60_000L
+                    val used = UsageTimeTracker.getSocialUsageToday(this@PauseAccessibilityService, socialPackages)
+                    if (used >= limit) {
+                        pendingLaunchPackage = activePackage
+                        activeTargetPackage = activePackage
+                        pauseStartedForEntry = true
+                        unpausedPackage = null
+                        if (showSocialLimit(used, limit)) {
+                            performGlobalAction(GLOBAL_ACTION_HOME)
+                        } else {
+                            clearCurrentSession()
+                        }
                     }
                 }
             }
@@ -79,6 +107,7 @@ class PauseAccessibilityService : AccessibilityService() {
         // Draw seasonal particles over the launcher itself. This is a transparent,
         // non-touchable accessibility layer, so wallpaper and icon taps still work.
         if (isHomeLauncher(pkg)) {
+            currentForegroundPackage = pkg
             // Keep the authorized app remembered while Android shows Home
             // or Recent Apps. Returning to the same task must not start a
             // second pause. A different real app clears authorization below.
@@ -99,6 +128,7 @@ class PauseAccessibilityService : AccessibilityService() {
         // Ignore system dialogs, keyboards and our own overlay without ending
         // the foreground app session.
         if (isTemporaryWindow(pkg)) return
+        currentForegroundPackage = pkg
 
         if (phoneSessionStartedAt == 0L) phoneSessionStartedAt = System.currentTimeMillis()
 
@@ -635,6 +665,7 @@ class PauseAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         reminderHandler.removeCallbacks(reminderRunnable)
         phoneSessionStartedAt = 0L
+        currentForegroundPackage = null
         clearCurrentSession()
         removeDesktopEffects()
     }
@@ -642,6 +673,7 @@ class PauseAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         reminderHandler.removeCallbacks(reminderRunnable)
         phoneSessionStartedAt = 0L
+        currentForegroundPackage = null
         clearCurrentSession()
         removeDesktopEffects()
         super.onDestroy()
