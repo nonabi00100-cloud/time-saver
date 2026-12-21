@@ -6,6 +6,9 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.CountDownTimer
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import java.util.Calendar
@@ -15,6 +18,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 class PauseAccessibilityService : AccessibilityService() {
     private var overlay: LinearLayout? = null
@@ -29,6 +33,38 @@ class PauseAccessibilityService : AccessibilityService() {
     private var unpausedPackage: String? = null
     // Prevent a cancelled launch from immediately reopening the pause screen.
     private var ignoredPackageUntilExit: String? = null
+    private var phoneSessionStartedAt = 0L
+    private val reminderHandler = Handler(Looper.getMainLooper())
+    private val reminderRunnable = object : Runnable {
+        override fun run() {
+            val power = getSystemService(POWER_SERVICE) as? PowerManager
+            if (power?.isInteractive == false) {
+                phoneSessionStartedAt = 0L
+            } else if (phoneSessionStartedAt > 0L) {
+                val prefs = getSharedPreferences("shield", MODE_PRIVATE)
+                if (prefs.getBoolean("break_reminders_enabled", true)) {
+                    val interval = prefs.getInt("break_interval_minutes", 45).coerceIn(20, 60)
+                    val elapsed = System.currentTimeMillis() - phoneSessionStartedAt
+                    if (elapsed >= interval * 60_000L) {
+                        Toast.makeText(
+                            applicationContext,
+                            "Пора сделать перерыв. Ты пользуешься телефоном уже около $interval минут.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        // Start a new reminder interval so the message does not repeat every 30 seconds.
+                        phoneSessionStartedAt = System.currentTimeMillis()
+                    }
+                }
+            }
+            reminderHandler.postDelayed(this, 30_000L)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        reminderHandler.removeCallbacks(reminderRunnable)
+        reminderHandler.postDelayed(reminderRunnable, 30_000L)
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
@@ -50,6 +86,9 @@ class PauseAccessibilityService : AccessibilityService() {
                 removeDesktopEffects()
                 return
             }
+            // Cancellation is only ignored until Home has appeared. An authorized
+            // app stays authorized across Home and Recent Apps.
+            ignoredPackageUntilExit = null
             if (prefs.getBoolean("desktop_effects_enabled", true)) showDesktopEffects()
             else removeDesktopEffects()
             return
@@ -61,6 +100,8 @@ class PauseAccessibilityService : AccessibilityService() {
         // the foreground app session.
         if (isTemporaryWindow(pkg)) return
 
+        if (phoneSessionStartedAt == 0L) phoneSessionStartedAt = System.currentTimeMillis()
+
         // Stay unpaused for every event from the authorized app until the user
         // really switches away. Android sends several window events per launch.
         if (pkg == unpausedPackage || pkg == ignoredPackageUntilExit) return
@@ -71,7 +112,36 @@ class PauseAccessibilityService : AccessibilityService() {
             ?.toSet()
             ?: emptySet()
 
-        if (pkg in selected) {
+        val socialPackages = prefs.getStringSet("social_apps", emptySet())?.toSet() ?: emptySet()
+        val isSocialApp = pkg in socialPackages
+        val socialLimitEnabled = prefs.getBoolean("social_limit_enabled", false)
+        val overrideUntil = prefs.getLong("social_override_until", 0L)
+
+        if (isSocialApp && socialLimitEnabled &&
+            UsageTimeTracker.hasUsageAccess(this) &&
+            System.currentTimeMillis() >= overrideUntil
+        ) {
+            val limitMillis = prefs.getInt("social_limit_minutes", 90).coerceIn(15, 240) * 60_000L
+            val usedMillis = UsageTimeTracker.getSocialUsageToday(this, socialPackages)
+            if (usedMillis >= limitMillis) {
+                if (activeTargetPackage != pkg) {
+                    clearCurrentSession()
+                    activeTargetPackage = pkg
+                    pendingLaunchPackage = pkg
+                }
+                pauseStartedForEntry = true
+                if (showSocialLimit(usedMillis, limitMillis)) {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                } else {
+                    clearCurrentSession()
+                }
+                return
+            }
+        }
+
+        val socialPauseEnabled = isSocialApp && prefs.getBoolean("social_pause_enabled", true)
+        val needsEntryPause = pkg in selected || socialPauseEnabled
+        if (needsEntryPause) {
             if (!isWithinSchedule(prefs)) {
                 if (activeTargetPackage != null) clearCurrentSession()
                 return
@@ -85,10 +155,15 @@ class PauseAccessibilityService : AccessibilityService() {
 
             if (!pauseStartedForEntry) {
                 pauseStartedForEntry = true
+                val pauseSeconds = if (socialPauseEnabled) {
+                    prefs.getInt("social_pause_seconds", 5).coerceIn(1, 60)
+                } else {
+                    prefs.getInt("pause_seconds", 5).coerceIn(1, 60)
+                }
 
                 // Cover the target app immediately, then move to the launcher.
                 // The user never sees or interacts with the target while waiting.
-                if (!showPause()) {
+                if (!showPause(pauseSeconds)) {
                     pendingLaunchPackage = null
                     pauseStartedForEntry = false
                     activeTargetPackage = null
@@ -100,6 +175,123 @@ class PauseAccessibilityService : AccessibilityService() {
         } else {
             // A real app switch ends a pending launch unless this is the launcher.
             clearCurrentSession()
+        }
+    }
+
+    private fun showSocialLimit(usedMillis: Long, limitMillis: Long): Boolean {
+        if (overlay != null) return true
+        val palette = SeasonTheme.current()
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val usedMinutes = (usedMillis / 60_000L).toInt()
+        val limitMinutes = (limitMillis / 60_000L).toInt()
+        val root = SeasonalEffectsLinearLayout(this, palette).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(26), dp(36), dp(26), dp(36))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.background, palette.gradientEnd)
+            )
+        }
+
+        root.addView(TextView(this).apply {
+            text = "TIME SAVER"
+            textSize = 12f
+            letterSpacing = 0.18f
+            setTextColor(palette.accent)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        })
+        root.addView(TextView(this).apply {
+            text = "Лимит на сегодня исчерпан"
+            textSize = 27f
+            setTextColor(palette.primary)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, dp(22), 0, dp(12))
+        })
+        root.addView(TextView(this).apply {
+            text = "Ты провёл в отмеченных соцсетях $usedMinutes минут из $limitMinutes. Сделай перерыв или используй ещё пять минут."
+            textSize = 15f
+            setTextColor(palette.secondary)
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(0, 0, 0, dp(28))
+        })
+
+        val homeButton = TextView(this).apply {
+            text = "На сегодня хватит"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(palette.accentText)
+            background = rounded(palette.accent, 16)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setOnClickListener {
+                val blockedPackage = pendingLaunchPackage
+                clearCurrentSession()
+                ignoredPackageUntilExit = blockedPackage
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            }
+        }
+        root.addView(homeButton, LinearLayout.LayoutParams(-1, -2))
+
+        val extraButton = TextView(this).apply {
+            text = "Ещё 5 минут"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(palette.primary)
+            background = rounded(palette.soft, 16, palette.border)
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            setOnClickListener { allowSocialExtraTime() }
+        }
+        root.addView(extraButton, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(10)
+        })
+
+        val params = WindowManager.LayoutParams(
+            -1,
+            -1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+        val added = runCatching { wm.addView(root, params) }.isSuccess
+        if (!added) return false
+        overlay = root
+        return true
+    }
+
+    private fun allowSocialExtraTime() {
+        val targetPackage = pendingLaunchPackage ?: run {
+            removeOverlay()
+            return
+        }
+        val launchIntent = packageManager.getLaunchIntentForPackage(targetPackage)
+        if (launchIntent == null) {
+            Toast.makeText(this, "Не удалось открыть приложение.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        getSharedPreferences("shield", MODE_PRIVATE).edit()
+            .putLong("social_override_until", System.currentTimeMillis() + 5 * 60_000L)
+            .apply()
+        unpausedPackage = targetPackage
+        launchIntent.addFlags(
+            android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        )
+        runCatching {
+            startActivity(launchIntent)
+            pendingLaunchPackage = null
+            activeTargetPackage = null
+            pauseStartedForEntry = false
+            removeOverlay()
+        }.onFailure {
+            unpausedPackage = null
+            Toast.makeText(this, "Не удалось открыть приложение.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -195,7 +387,7 @@ class PauseAccessibilityService : AccessibilityService() {
         }.getOrDefault(false)
     }
 
-    private fun showPause(): Boolean {
+    private fun showPause(secondsOverride: Int? = null): Boolean {
         if (overlay != null) return true
 
         val palette = SeasonTheme.current()
@@ -246,8 +438,8 @@ class PauseAccessibilityService : AccessibilityService() {
             setPadding(0, 0, 0, dp(28))
         }
 
-        val seconds = getSharedPreferences("shield", MODE_PRIVATE)
-            .getInt("pause_seconds", 5)
+        val seconds = (secondsOverride ?: getSharedPreferences("shield", MODE_PRIVATE)
+            .getInt("pause_seconds", 5))
             .coerceIn(1, 60)
         val countdown = TextView(this).apply {
             text = seconds.toString()
@@ -441,11 +633,15 @@ class PauseAccessibilityService : AccessibilityService() {
         (value * resources.displayMetrics.density).toInt()
 
     override fun onInterrupt() {
+        reminderHandler.removeCallbacks(reminderRunnable)
+        phoneSessionStartedAt = 0L
         clearCurrentSession()
         removeDesktopEffects()
     }
 
     override fun onDestroy() {
+        reminderHandler.removeCallbacks(reminderRunnable)
+        phoneSessionStartedAt = 0L
         clearCurrentSession()
         removeDesktopEffects()
         super.onDestroy()
