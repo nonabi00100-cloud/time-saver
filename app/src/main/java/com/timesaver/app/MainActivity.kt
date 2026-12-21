@@ -35,7 +35,11 @@ import java.util.Calendar
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("shield", Context.MODE_PRIVATE) }
     private val selectedApps = mutableSetOf<String>()
+    private val socialApps = mutableSetOf<String>()
     private val appEntries = mutableListOf<AppEntry>()
+    private val weeklyBars = mutableListOf<ProgressBar>()
+    private val weeklyDayLabels = mutableListOf<TextView>()
+    private val weeklyTimeLabels = mutableListOf<TextView>()
 
     private lateinit var serviceState: TextView
     private lateinit var serviceDot: View
@@ -47,6 +51,22 @@ class MainActivity : Activity() {
     private lateinit var dailyGoalStatus: TextView
     private lateinit var dailyProgress: ProgressBar
     private lateinit var scheduleSummary: TextView
+    private lateinit var usageAccessStatus: TextView
+    private lateinit var totalScreenTimeText: TextView
+    private lateinit var socialScreenTimeText: TextView
+    private lateinit var smartRecommendationText: TextView
+    private lateinit var weeklyReportSummary: TextView
+    private lateinit var socialAppsInfo: TextView
+    private lateinit var socialLimitValue: TextView
+    private lateinit var socialPauseValue: TextView
+    private lateinit var breakIntervalValue: TextView
+    private lateinit var socialLimitToggle: Switch
+    private lateinit var socialPauseToggle: Switch
+    private lateinit var breakReminderToggle: Switch
+    private lateinit var socialLimitSeek: SeekBar
+    private lateinit var socialPauseSeek: SeekBar
+    private lateinit var breakIntervalSeek: SeekBar
+    private lateinit var usageAccessButton: TextView
 
     private lateinit var seasonPalette: SeasonTheme.Palette
     private var showingPermissionGate = false
@@ -95,6 +115,9 @@ class MainActivity : Activity() {
             refreshServiceStatus()
             refreshDailyStats()
             refreshScheduleSummary()
+            refreshUsageStats()
+            refreshWeeklyReport()
+            refreshSocialAppsInfo()
         }
     }
 
@@ -128,6 +151,38 @@ class MainActivity : Activity() {
 
         appEntries.clear()
         appEntries.addAll(found)
+
+        val availablePackages = found.map { it.packageName }.toSet()
+        val savedSocialApps = prefs.getStringSet("social_apps", null)
+        socialApps.clear()
+        if (savedSocialApps != null) {
+            socialApps.addAll(savedSocialApps.intersect(availablePackages))
+        } else {
+            val knownSocialPackages = setOf(
+                "com.vkontakte.android",
+                "com.instagram.android",
+                "com.facebook.katana",
+                "com.zhiliaoapp.musically",
+                "com.ss.android.ugc.trill",
+                "com.twitter.android",
+                "com.snapchat.android",
+                "com.reddit.frontpage",
+                "com.discord",
+                "org.telegram.messenger",
+                "com.whatsapp",
+                "com.facebook.orca",
+                "com.threads.android"
+            )
+            found.forEach { entry ->
+                val systemCategory = runCatching {
+                    packageManager.getApplicationInfo(entry.packageName, 0).category
+                }.getOrDefault(android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED)
+                if (entry.packageName in knownSocialPackages ||
+                    systemCategory == android.content.pm.ApplicationInfo.CATEGORY_SOCIAL
+                ) socialApps.add(entry.packageName)
+            }
+            prefs.edit().putStringSet("social_apps", socialApps.toSet()).apply()
+        }
     }
 
     private fun buildPermissionScreen() {
@@ -271,6 +326,14 @@ class MainActivity : Activity() {
         content.addView(makeText("Выбери приложения. Time Saver напомнит остановиться на несколько секунд перед входом.", 14f, seasonPalette.secondary))
         content.addView(space(22))
         content.addView(buildServiceCard())
+        content.addView(space(18))
+        content.addView(buildUsageCard())
+        content.addView(space(14))
+        content.addView(buildSocialLimitsCard())
+        content.addView(space(14))
+        content.addView(buildBreakReminderCard())
+        content.addView(space(14))
+        content.addView(buildWeeklyReportCard())
         content.addView(space(26))
         content.addView(buildSectionHeader("Защита приложений"))
         content.addView(space(10))
@@ -426,6 +489,388 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) = Unit
         })
         return searchField
+    }
+
+    private fun buildUsageCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(seasonPalette.panel, 20, seasonPalette.border)
+        }
+        card.addView(makeText("Экранное время", 17f, seasonPalette.primary, true))
+        card.addView(makeText(
+            "Статистика берётся из системного счётчика Android. Содержимое приложений не читается.",
+            11f,
+            seasonPalette.secondary
+        ).apply { setPadding(0, dp(5), 0, dp(12)) })
+
+        usageAccessStatus = makeText("", 12f, seasonPalette.secondary)
+        card.addView(usageAccessStatus)
+        totalScreenTimeText = makeText("Сегодня всего: --", 15f, seasonPalette.primary, true)
+        totalScreenTimeText.setPadding(0, dp(10), 0, dp(4))
+        card.addView(totalScreenTimeText)
+        socialScreenTimeText = makeText("Социальные приложения: --", 13f, seasonPalette.accent, true)
+        socialScreenTimeText.setPadding(0, 0, 0, dp(10))
+        card.addView(socialScreenTimeText)
+        smartRecommendationText = makeText("", 12f, seasonPalette.secondary)
+        smartRecommendationText.setPadding(0, 0, 0, dp(12))
+        card.addView(smartRecommendationText)
+
+        usageAccessButton = makeActionButton(
+            "Открыть доступ к статистике",
+            seasonPalette.soft,
+            seasonPalette.primary
+        ).apply {
+            background = rounded(seasonPalette.soft, 14, seasonPalette.border)
+            setOnClickListener {
+                if (UsageTimeTracker.hasUsageAccess(this@MainActivity)) {
+                    refreshUsageStats()
+                    refreshWeeklyReport()
+                } else {
+                    runCatching { startActivity(UsageTimeTracker.usageSettingsIntent()) }
+                        .onFailure {
+                            Toast.makeText(this@MainActivity, "Открой настройки Android и найди «Доступ к статистике использования».", Toast.LENGTH_LONG).show()
+                        }
+                }
+            }
+        }
+        card.addView(usageAccessButton)
+
+        val applySmart = makeActionButton(
+            "Применить умную рекомендацию",
+            seasonPalette.accent,
+            seasonPalette.accentText
+        )
+        applySmart.setOnClickListener { applySmartSettings() }
+        card.addView(applySmart, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(9)
+        })
+        refreshUsageStats()
+        return card
+    }
+
+    private fun buildSocialLimitsCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(seasonPalette.panel, 20, seasonPalette.border)
+        }
+        card.addView(makeText("Лимит социальных сетей", 17f, seasonPalette.primary, true))
+        card.addView(makeText(
+            "Общий дневной лимит для всех приложений, отмеченных как «Соц.» в списке ниже.",
+            11f,
+            seasonPalette.secondary
+        ).apply { setPadding(0, dp(5), 0, dp(12)) })
+
+        val limitRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        limitRow.addView(makeText("Ограничивать соцсети", 13f, seasonPalette.primary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        socialLimitToggle = Switch(this).apply {
+            isChecked = prefs.getBoolean("social_limit_enabled", false)
+            thumbTintList = ColorStateList.valueOf(if (isChecked) seasonPalette.accent else seasonPalette.secondary)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("social_limit_enabled", checked).apply()
+                thumbTintList = ColorStateList.valueOf(if (checked) seasonPalette.accent else seasonPalette.secondary)
+            }
+        }
+        limitRow.addView(socialLimitToggle)
+        card.addView(limitRow)
+
+        val minutes = prefs.getInt("social_limit_minutes", 90).coerceIn(15, 240)
+        socialLimitValue = makeText("$minutes минут в день", 21f, seasonPalette.accent, true)
+        socialLimitValue.setPadding(0, dp(8), 0, dp(2))
+        card.addView(socialLimitValue)
+        socialLimitSeek = SeekBar(this).apply {
+            max = 45
+            progress = (minutes - 15) / 5
+            progressTintList = ColorStateList.valueOf(seasonPalette.accent)
+            thumbTintList = ColorStateList.valueOf(seasonPalette.accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val value = 15 + progress * 5
+                    socialLimitValue.text = "$value минут в день"
+                    if (fromUser) prefs.edit().putInt("social_limit_minutes", value).apply()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        card.addView(socialLimitSeek)
+
+        socialAppsInfo = makeText("", 11f, seasonPalette.secondary)
+        socialAppsInfo.setPadding(0, dp(5), 0, dp(12))
+        card.addView(socialAppsInfo)
+
+        val pauseRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val pauseLabels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pauseLabels.addView(makeText("Пауза перед входом в соцсеть", 13f, seasonPalette.primary, true))
+        pauseLabels.addView(makeText("Срабатывает один раз перед каждым новым входом.", 10f, seasonPalette.secondary))
+        pauseRow.addView(pauseLabels, LinearLayout.LayoutParams(0, -2, 1f))
+        socialPauseToggle = Switch(this).apply {
+            isChecked = prefs.getBoolean("social_pause_enabled", true)
+            thumbTintList = ColorStateList.valueOf(if (isChecked) seasonPalette.accent else seasonPalette.secondary)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("social_pause_enabled", checked).apply()
+                thumbTintList = ColorStateList.valueOf(if (checked) seasonPalette.accent else seasonPalette.secondary)
+            }
+        }
+        pauseRow.addView(socialPauseToggle)
+        card.addView(pauseRow)
+
+        val pauseSeconds = prefs.getInt("social_pause_seconds", 5).coerceIn(1, 60)
+        socialPauseValue = makeText("$pauseSeconds сек", 20f, seasonPalette.accent, true)
+        socialPauseValue.setPadding(0, dp(7), 0, dp(2))
+        card.addView(socialPauseValue)
+        socialPauseSeek = SeekBar(this).apply {
+            max = 59
+            progress = pauseSeconds - 1
+            progressTintList = ColorStateList.valueOf(seasonPalette.accent)
+            thumbTintList = ColorStateList.valueOf(seasonPalette.accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val value = progress + 1
+                    socialPauseValue.text = "$value сек"
+                    if (fromUser) prefs.edit().putInt("social_pause_seconds", value).apply()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        card.addView(socialPauseSeek)
+        card.addView(makeText("Отметь нужные приложения переключателем «Соц.» в списке приложений.", 10f, seasonPalette.secondary).apply {
+            setPadding(0, dp(5), 0, 0)
+        })
+        refreshSocialAppsInfo()
+        return card
+    }
+
+    private fun buildBreakReminderCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(seasonPalette.panel, 20, seasonPalette.border)
+        }
+        card.addView(makeText("Напоминания о перерыве", 16f, seasonPalette.primary, true))
+        card.addView(makeText(
+            "Напоминание появится после длительного непрерывного использования телефона. Отсчёт сбрасывается, когда экран выключен.",
+            11f,
+            seasonPalette.secondary
+        ).apply { setPadding(0, dp(5), 0, dp(10)) })
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(makeText("Включить напоминания", 13f, seasonPalette.primary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        breakReminderToggle = Switch(this).apply {
+            isChecked = prefs.getBoolean("break_reminders_enabled", true)
+            thumbTintList = ColorStateList.valueOf(if (isChecked) seasonPalette.accent else seasonPalette.secondary)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("break_reminders_enabled", checked).apply()
+                thumbTintList = ColorStateList.valueOf(if (checked) seasonPalette.accent else seasonPalette.secondary)
+            }
+        }
+        row.addView(breakReminderToggle)
+        card.addView(row)
+
+        val intervals = listOf(20, 30, 45, 60)
+        val current = prefs.getInt("break_interval_minutes", 45).coerceIn(20, 60)
+        val selected = intervals.minByOrNull { kotlin.math.abs(it - current) } ?: 45
+        breakIntervalValue = makeText("Через $selected минут", 18f, seasonPalette.accent, true)
+        breakIntervalValue.setPadding(0, dp(7), 0, 0)
+        card.addView(breakIntervalValue)
+        breakIntervalSeek = SeekBar(this).apply {
+            max = 3
+            progress = intervals.indexOf(selected).coerceAtLeast(0)
+            progressTintList = ColorStateList.valueOf(seasonPalette.accent)
+            thumbTintList = ColorStateList.valueOf(seasonPalette.accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val value = intervals[progress.coerceIn(0, 3)]
+                    breakIntervalValue.text = "Через $value минут"
+                    if (fromUser) prefs.edit().putInt("break_interval_minutes", value).apply()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        card.addView(breakIntervalSeek)
+        return card
+    }
+
+    private fun buildWeeklyReportCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(seasonPalette.panel, 20, seasonPalette.border)
+        }
+        card.addView(makeText("Отчёт за 7 дней", 16f, seasonPalette.primary, true))
+        weeklyReportSummary = makeText("Загрузка статистики…", 12f, seasonPalette.secondary)
+        weeklyReportSummary.setPadding(0, dp(5), 0, dp(12))
+        card.addView(weeklyReportSummary)
+
+        weeklyBars.clear()
+        weeklyDayLabels.clear()
+        weeklyTimeLabels.clear()
+        repeat(7) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val day = makeText("", 10f, seasonPalette.secondary)
+            row.addView(day, LinearLayout.LayoutParams(dp(30), -2))
+            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progressTintList = ColorStateList.valueOf(seasonPalette.accent)
+                progressBackgroundTintList = ColorStateList.valueOf(seasonPalette.border)
+            }
+            row.addView(bar, LinearLayout.LayoutParams(0, dp(6), 1f).apply {
+                marginStart = dp(7)
+                marginEnd = dp(8)
+            })
+            val amount = makeText("--", 10f, seasonPalette.primary, true).apply { gravity = Gravity.END }
+            row.addView(amount, LinearLayout.LayoutParams(dp(58), -2))
+            card.addView(row)
+            weeklyBars.add(bar)
+            weeklyDayLabels.add(day)
+            weeklyTimeLabels.add(amount)
+        }
+        refreshWeeklyReport()
+        return card
+    }
+
+    private fun formatDuration(milliseconds: Long): String {
+        val totalMinutes = (milliseconds.coerceAtLeast(0L) / 60_000L).toInt()
+        val hours = totalMinutes / 60
+        val minutes = totalMinutes % 60
+        return when {
+            hours > 0 -> "$hours ч $minutes мин"
+            totalMinutes > 0 -> "$totalMinutes мин"
+            else -> "меньше минуты"
+        }
+    }
+
+    private fun refreshUsageStats() {
+        if (!::usageAccessStatus.isInitialized) return
+        if (!UsageTimeTracker.hasUsageAccess(this)) {
+            usageAccessStatus.text = "Доступ к статистике не включён. Нажми кнопку ниже и разреши Time Saver доступ в настройках Android."
+            totalScreenTimeText.text = "Сегодня всего: недоступно"
+            socialScreenTimeText.text = "Соцсети: недоступно"
+            smartRecommendationText.text = "После включения доступа приложение рассчитает статистику и предложит подходящий режим."
+            usageAccessButton.text = "Открыть доступ к статистике"
+            if (::weeklyReportSummary.isInitialized) weeklyReportSummary.text = "Включи доступ к статистике, чтобы увидеть отчёт."
+            return
+        }
+
+        val tracked = appEntries.map { it.packageName }.toSet()
+        val today = UsageTimeTracker.getToday(this, tracked, socialApps)
+        usageAccessStatus.text = "Системная статистика доступна"
+        usageAccessButton.text = "Обновить статистику"
+        totalScreenTimeText.text = "Сегодня всего: " + formatDuration(today.totalMillis)
+        socialScreenTimeText.text = "Соцсети: " + formatDuration(today.socialMillis)
+
+        val totalMinutes = (today.totalMillis / 60_000L).toInt()
+        val socialMinutes = (today.socialMillis / 60_000L).toInt()
+        val recommendation = smartSettingsFor(totalMinutes, socialMinutes)
+        smartRecommendationText.text =
+            "Рекомендация на сегодня: лимит соцсетей " + recommendation.first +
+            " мин, пауза перед входом " + recommendation.second + " сек."
+    }
+
+    private fun smartSettingsFor(totalMinutes: Int, socialMinutes: Int): Pair<Int, Int> {
+        return when {
+            socialMinutes >= 180 || totalMinutes >= 360 -> 60 to 15
+            socialMinutes >= 120 || totalMinutes >= 300 -> 90 to 10
+            else -> 120 to 5
+        }
+    }
+
+    private fun applySmartSettings() {
+        if (!UsageTimeTracker.hasUsageAccess(this)) {
+            Toast.makeText(this, "Сначала включи доступ к статистике использования Android.", Toast.LENGTH_LONG).show()
+            runCatching { startActivity(UsageTimeTracker.usageSettingsIntent()) }
+            return
+        }
+        val today = UsageTimeTracker.getToday(this, appEntries.map { it.packageName }.toSet(), socialApps)
+        val totalMinutes = (today.totalMillis / 60_000L).toInt()
+        val socialMinutes = (today.socialMillis / 60_000L).toInt()
+        val settings = smartSettingsFor(totalMinutes, socialMinutes)
+        prefs.edit()
+            .putInt("social_limit_minutes", settings.first)
+            .putInt("social_pause_seconds", settings.second)
+            .putBoolean("social_limit_enabled", true)
+            .putBoolean("social_pause_enabled", true)
+            .apply()
+
+        if (::socialLimitToggle.isInitialized) socialLimitToggle.isChecked = true
+        if (::socialPauseToggle.isInitialized) socialPauseToggle.isChecked = true
+        if (::socialLimitSeek.isInitialized) socialLimitSeek.progress = (settings.first - 15) / 5
+        if (::socialPauseSeek.isInitialized) socialPauseSeek.progress = settings.second - 1
+        if (::socialLimitValue.isInitialized) socialLimitValue.text = settings.first.toString() + " минут в день"
+        if (::socialPauseValue.isInitialized) socialPauseValue.text = settings.second.toString() + " сек"
+        refreshUsageStats()
+        Toast.makeText(this, "Режим настроен по сегодняшнему экранному времени.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun refreshSocialAppsInfo() {
+        if (!::socialAppsInfo.isInitialized) return
+        val names = appEntries.filter { it.packageName in socialApps }.map { it.label }
+        socialAppsInfo.text = if (names.isEmpty()) {
+            "Социальные приложения не отмечены. Включи отметку «Соц.» в списке ниже."
+        } else {
+            "Учитываются " + names.size + ": " + names.take(5).joinToString(", ") +
+                if (names.size > 5) " и ещё " + (names.size - 5) else "."
+        }
+    }
+
+    private fun refreshWeeklyReport() {
+        if (!::weeklyReportSummary.isInitialized) return
+        if (!UsageTimeTracker.hasUsageAccess(this)) {
+            weeklyReportSummary.text = "Включи доступ к статистике использования Android, чтобы увидеть отчёт за 7 дней."
+            weeklyBars.forEach { it.progress = 0 }
+            weeklyDayLabels.forEach { it.text = "" }
+            weeklyTimeLabels.forEach { it.text = "--" }
+            return
+        }
+
+        val days = UsageTimeTracker.getLastSevenDays(
+            this,
+            appEntries.map { it.packageName }.toSet(),
+            socialApps
+        )
+        if (days.isEmpty()) return
+        val averageTotal = days.sumOf { it.totalMillis } / days.size
+        val averageSocial = days.sumOf { it.socialMillis } / days.size
+        val busiest = days.maxByOrNull { it.totalMillis }
+        val busiestLabel = busiest?.let {
+            java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault())
+                .format(java.util.Date(it.dayStartMillis))
+        } ?: "—"
+        weeklyReportSummary.text =
+            "Среднее за день: " + formatDuration(averageTotal) +
+            ". Соцсети: " + formatDuration(averageSocial) +
+            " в день. Самый загруженный день: " + busiestLabel + "."
+
+        val maxTime = days.maxOfOrNull { it.totalMillis }?.coerceAtLeast(1L) ?: 1L
+        days.forEachIndexed { index, day ->
+            if (index < weeklyBars.size) {
+                val percent = (day.totalMillis * 100L / maxTime).toInt().coerceIn(0, 100)
+                weeklyBars[index].progress = percent
+                weeklyDayLabels[index].text = java.text.SimpleDateFormat("EE", java.util.Locale.getDefault())
+                    .format(java.util.Date(day.dayStartMillis))
+                weeklyTimeLabels[index].text = formatDurationShort(day.totalMillis)
+            }
+        }
+    }
+
+    private fun formatDurationShort(milliseconds: Long): String {
+        val minutes = (milliseconds.coerceAtLeast(0L) / 60_000L).toInt()
+        return if (minutes >= 60) (minutes / 60).toString() + "ч" + (minutes % 60) + "м" else minutes.toString() + "м"
     }
 
     private fun buildDurationCard(): View {
@@ -692,31 +1137,59 @@ class MainActivity : Activity() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
-            val detail = makeText(
-                if (entry.packageName in selectedApps) "Пауза включена" else "Без паузы",
-                11f,
-                if (entry.packageName in selectedApps) seasonPalette.accent else seasonPalette.secondary
-            )
+            val detail = makeText("", 10f, seasonPalette.secondary)
+            val updateDetail = {
+                val pauseLabel = if (entry.packageName in selectedApps) "Пауза включена" else "Без паузы"
+                val socialLabel = if (entry.packageName in socialApps) "Соцсеть" else "Обычное приложение"
+                detail.text = "$pauseLabel · $socialLabel"
+                detail.setTextColor(if (entry.packageName in selectedApps || entry.packageName in socialApps) seasonPalette.accent else seasonPalette.secondary)
+            }
+            updateDetail()
             labels.addView(detail)
             row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
 
-            val check = CheckBox(this).apply {
+            val controls = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val tint = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(seasonPalette.accent, Color.rgb(91, 115, 123))
+            )
+            val pauseCheck = CheckBox(this).apply {
+                text = "Пауза"
+                textSize = 10f
+                minWidth = 0
+                setPadding(0, 0, 0, 0)
                 isChecked = entry.packageName in selectedApps
-                buttonTintList = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(seasonPalette.accent, Color.rgb(91, 115, 123))
-                )
+                buttonTintList = tint
                 setOnCheckedChangeListener { _, checked ->
-                    if (checked) selectedApps.add(entry.packageName)
-                    else selectedApps.remove(entry.packageName)
+                    if (checked) selectedApps.add(entry.packageName) else selectedApps.remove(entry.packageName)
                     prefs.edit().putStringSet("apps", selectedApps.toSet()).apply()
-                    detail.text = if (checked) "Пауза включена" else "Без паузы"
-                    detail.setTextColor(if (checked) seasonPalette.accent else seasonPalette.secondary)
                     updateSelectedCount()
+                    updateDetail()
                 }
             }
-            row.addView(check, LinearLayout.LayoutParams(dp(42), dp(48)))
-            row.setOnClickListener { check.isChecked = !check.isChecked }
+            val socialCheck = CheckBox(this).apply {
+                text = "Соц."
+                textSize = 10f
+                minWidth = 0
+                setPadding(0, 0, 0, 0)
+                isChecked = entry.packageName in socialApps
+                buttonTintList = tint
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) socialApps.add(entry.packageName) else socialApps.remove(entry.packageName)
+                    prefs.edit().putStringSet("social_apps", socialApps.toSet()).apply()
+                    updateDetail()
+                    refreshSocialAppsInfo()
+                    refreshUsageStats()
+                    refreshWeeklyReport()
+                }
+            }
+            controls.addView(pauseCheck)
+            controls.addView(socialCheck)
+            row.addView(controls, LinearLayout.LayoutParams(dp(82), -2))
+            row.setOnClickListener { pauseCheck.isChecked = !pauseCheck.isChecked }
 
             val params = LinearLayout.LayoutParams(-1, -2)
             if (index > 0) params.topMargin = dp(8)
