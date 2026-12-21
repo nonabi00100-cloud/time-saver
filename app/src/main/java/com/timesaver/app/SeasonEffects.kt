@@ -18,12 +18,12 @@ private class SeasonParticleRenderer(
 ) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val startTime = SystemClock.uptimeMillis()
-    private val particles = List(58) { index ->
+    private val particles = List(34) { index ->
         Particle(
             x = ((index * 0.61803398875) % 1.0).toFloat(),
             y = ((index * 0.7548776662 + 0.13) % 1.0).toFloat(),
-            size = (1.3f + ((index * 17) % 9) * 0.34f) * density,
-            speed = 0.65f + ((index * 11) % 13) / 10f,
+            size = (0.9f + ((index * 17) % 7) * 0.22f) * density,
+            speed = 0.45f + ((index * 11) % 11) / 12f,
             phase = index * 1.71f
         )
     }
@@ -57,13 +57,13 @@ private class SeasonParticleRenderer(
 
     private fun drawSnow(canvas: Canvas, w: Float, h: Float, time: Float) {
         particles.forEachIndexed { index, item ->
-            val y = ((item.y * (h + 24f) + time * (38f + item.speed * 24f) * density) % (h + 24f)) - 12f
-            val drift = sin(time * (0.65f + item.speed * 0.13f) + item.phase) * (7f + item.size * 0.9f) * density
+            val y = ((item.y * (h + 20f) + time * (28f + item.speed * 16f) * density) % (h + 20f)) - 10f
+            val drift = sin(time * (0.48f + item.speed * 0.10f) + item.phase) * (4f + item.size * 0.7f) * density
             val x = item.x * w + drift
-            val alpha = (90 + (sin(time * 1.3f + item.phase) * 35f).toInt()).coerceIn(48, 150)
-            paint.color = Color.argb(alpha, 226, 241, 255)
+            val alpha = (42 + (sin(time * 0.9f + item.phase) * 17f).toInt()).coerceIn(24, 64)
+            paint.color = Color.argb(alpha, 231, 242, 250)
             paint.style = Paint.Style.FILL
-            canvas.drawCircle(x, y, item.size * if (index % 7 == 0) 1.35f else 0.72f, paint)
+            canvas.drawCircle(x, y, item.size * if (index % 9 == 0) 1.08f else 0.58f, paint)
         }
     }
 
@@ -76,81 +76,75 @@ private class SeasonParticleRenderer(
     private fun drawGarland(canvas: Canvas, w: Float, time: Float) {
         val d = density
         val cord = android.graphics.Path().apply {
-            moveTo(0f, 25f * d)
-            cubicTo(w * 0.24f, 69f * d, w * 0.76f, 69f * d, w, 25f * d)
+            moveTo(0f, 16f * d)
+            cubicTo(w * 0.24f, 46f * d, w * 0.76f, 46f * d, w, 16f * d)
         }
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2.2f * d
+        paint.strokeWidth = 1.25f * d
         paint.strokeCap = Paint.Cap.ROUND
-        paint.color = Color.rgb(45, 78, 66)
+        paint.color = Color.argb(150, 66, 91, 82)
         canvas.drawPath(cord, paint)
 
         val bulbs = intArrayOf(
-            Color.rgb(255, 91, 91),
-            Color.rgb(255, 211, 112),
-            Color.rgb(126, 223, 164),
-            Color.rgb(129, 188, 255)
+            Color.rgb(214, 118, 112),
+            Color.rgb(222, 190, 122),
+            Color.rgb(128, 183, 151),
+            Color.rgb(133, 170, 197)
         )
-        for (index in 0..17) {
-            val t = index / 17f
+        for (index in 0..10) {
+            val t = index / 10f
             val x = w * t
-            val y = (25f + sin(t * PI).toFloat() * 32f) * d
+            val y = (16f + sin(t * PI).toFloat() * 22f) * d
             val color = bulbs[index % bulbs.size]
-            val glow = 0.62f + 0.38f * ((sin(time * 2.1f + index * 1.7f).toFloat() + 1f) / 2f)
-            paint.color = Color.rgb(70, 91, 78)
-            paint.strokeWidth = 1.2f * d
-            canvas.drawLine(x, y, x, y + 4f * d, paint)
+            val glow = 0.72f + 0.28f * ((sin(time * 1.15f + index * 1.8f).toFloat() + 1f) / 2f)
             paint.style = Paint.Style.FILL
-            paint.color = Color.argb((44 * glow).toInt(), Color.red(color), Color.green(color), Color.blue(color))
-            canvas.drawCircle(x, y + 6f * d, 6f * d, paint)
-            paint.color = Color.argb((235 * glow).toInt(), Color.red(color), Color.green(color), Color.blue(color))
-            canvas.drawCircle(x, y + 6f * d, 2.6f * d, paint)
-            paint.color = Color.argb(225, 255, 255, 255)
-            canvas.drawCircle(x - 0.8f * d, y + 5.2f * d, 0.7f * d, paint)
-            paint.style = Paint.Style.STROKE
+            paint.color = Color.argb((20 * glow).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawCircle(x, y + 4f * d, 4f * d, paint)
+            paint.color = Color.argb((155 * glow).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawCircle(x, y + 4f * d, 1.45f * d, paint)
         }
         paint.style = Paint.Style.FILL
     }
 
     private fun drawSnowdrifts(canvas: Canvas, w: Float, h: Float, time: Float) {
-        val depth = (7f + (time * 0.035f).coerceAtMost(27f)) * density
+        val depth = (4f + sin(time * 0.22f) * 1.5f) * density
         val back = android.graphics.Path().apply {
-            moveTo(0f, h - depth * 0.45f)
-            cubicTo(w * 0.16f, h - depth * 1.28f, w * 0.27f, h - depth * 0.48f, w * 0.43f, h - depth * 0.88f)
-            cubicTo(w * 0.62f, h - depth * 1.22f, w * 0.80f, h - depth * 0.52f, w, h - depth * 0.88f)
+            moveTo(0f, h - depth * 0.62f)
+            cubicTo(w * 0.18f, h - depth * 1.15f, w * 0.36f, h - depth * 0.48f, w * 0.54f, h - depth * 0.88f)
+            cubicTo(w * 0.74f, h - depth * 1.18f, w * 0.88f, h - depth * 0.56f, w, h - depth * 0.82f)
             lineTo(w, h)
             lineTo(0f, h)
             close()
         }
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb(238, 226, 239, 251)
+        paint.color = Color.argb(22, 225, 238, 249)
         canvas.drawPath(back, paint)
 
         val front = android.graphics.Path().apply {
             moveTo(0f, h - depth * 0.22f)
-            cubicTo(w * 0.20f, h - depth * 0.68f, w * 0.34f, h - depth * 0.24f, w * 0.52f, h - depth * 0.50f)
-            cubicTo(w * 0.72f, h - depth * 0.70f, w * 0.86f, h - depth * 0.30f, w, h - depth * 0.47f)
+            cubicTo(w * 0.20f, h - depth * 0.62f, w * 0.42f, h - depth * 0.24f, w * 0.61f, h - depth * 0.48f)
+            cubicTo(w * 0.78f, h - depth * 0.72f, w * 0.90f, h - depth * 0.28f, w, h - depth * 0.42f)
             lineTo(w, h)
             lineTo(0f, h)
             close()
         }
-        paint.color = Color.argb(220, 246, 250, 255)
+        paint.color = Color.argb(32, 242, 248, 253)
         canvas.drawPath(front, paint)
     }
 
     private fun drawFlyingSleigh(canvas: Canvas, w: Float, h: Float, time: Float) {
-        val cycle = 96f
-        val duration = 9f
+        val cycle = 150f
+        val duration = 7.5f
         val phase = time % cycle
         if (phase > duration) return
         val progress = phase / duration
         val d = density
         val x = -166f * d + (w + 332f * d) * progress
-        val y = h * 0.19f + sin(progress * PI.toFloat() * 2f) * 8f * d
+        val y = h * 0.16f + sin(progress * PI.toFloat() * 2f) * 5f * d
 
         canvas.save()
         canvas.translate(x, y)
-        canvas.scale(d, d)
+        canvas.scale(d * 0.72f, d * 0.72f)
 
         val rope = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(220, 190, 133)
@@ -258,7 +252,7 @@ private class SeasonParticleRenderer(
             val y = ((item.y * (h + 24f) + time * (16f + item.speed * 13f) * density) % (h + 24f)) - 12f
             val x = item.x * w + sin(time * 0.8f + item.phase) * (9f + item.size * 0.7f) * density
             paint.color = colors[index % colors.size]
-            paint.alpha = 85 + (index % 5) * 12
+            paint.alpha = 46 + (index % 5) * 7
             paint.style = Paint.Style.FILL
             canvas.save()
             canvas.rotate(sin(time * 0.9f + item.phase) * 55f, x, y)
@@ -272,16 +266,16 @@ private class SeasonParticleRenderer(
         val sunY = h * 0.13f
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.4f
-        paint.color = Color.argb(28, 255, 220, 137)
+        paint.color = Color.argb(18, 255, 220, 137)
         canvas.drawCircle(sunX, sunY, (24f + sin(time * 0.5f) * 2f) * density, paint)
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb(20, 255, 220, 137)
+        paint.color = Color.argb(12, 255, 220, 137)
         canvas.drawCircle(sunX, sunY, 17f * density, paint)
 
         particles.forEachIndexed { index, item ->
             val y = ((item.y * (h + 18f) - time * (8f + item.speed * 7f) * density) % (h + 18f) + (h + 18f)) % (h + 18f) - 9f
             val x = item.x * w + sin(time * 0.45f + item.phase) * 8f * density
-            val alpha = (50 + (sin(time + item.phase) * 25f).toInt()).coerceIn(20, 85)
+            val alpha = (34 + (sin(time + item.phase) * 14f).toInt()).coerceIn(18, 54)
             paint.color = Color.argb(alpha, 255, 225, 160)
             canvas.drawCircle(x, y, item.size * 0.65f, paint)
         }
@@ -297,7 +291,7 @@ private class SeasonParticleRenderer(
             val y = ((item.y * (h + 26f) + time * (20f + item.speed * 13f) * density) % (h + 26f)) - 13f
             val x = item.x * w + sin(time * 0.75f + item.phase) * (10f + item.size * 0.7f) * density
             paint.color = colors[index % colors.size]
-            paint.alpha = 78 + (index % 5) * 12
+            paint.alpha = 44 + (index % 5) * 7
             paint.style = Paint.Style.FILL
             canvas.save()
             canvas.rotate(sin(time * 0.72f + item.phase) * 65f, x, y)
@@ -327,7 +321,7 @@ class SeasonalEffectsScrollView(
         canvas.drawColor(palette.background)
         renderer.draw(canvas, width, height)
         super.onDraw(canvas)
-        postInvalidateDelayed(34L)
+        if (windowVisibility == View.VISIBLE) postInvalidateDelayed(50L)
     }
 }
 
@@ -344,7 +338,7 @@ class SeasonalEffectsLinearLayout(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         renderer.draw(canvas, width, height)
-        postInvalidateDelayed(34L)
+        if (windowVisibility == View.VISIBLE) postInvalidateDelayed(50L)
     }
 }
 
@@ -366,6 +360,6 @@ class SeasonalParticlesView(
 
     override fun onDraw(canvas: Canvas) {
         renderer.draw(canvas, width, height, decorateDesktop = true)
-        postInvalidateDelayed(34L)
+        if (windowVisibility == View.VISIBLE) postInvalidateDelayed(50L)
     }
 }

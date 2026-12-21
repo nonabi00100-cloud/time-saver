@@ -36,6 +36,8 @@ class PauseAccessibilityService : AccessibilityService() {
     private var ignoredPackageUntilExit: String? = null
     private var phoneSessionStartedAt = 0L
     private var currentForegroundPackage: String? = null
+    private var recentAppsReturnPending = false
+    private var authorizedProgrammaticLaunch: String? = null
     private val reminderHandler = Handler(Looper.getMainLooper())
     private val reminderRunnable = object : Runnable {
         override fun run() {
@@ -130,6 +132,7 @@ class PauseAccessibilityService : AccessibilityService() {
     private fun clearPackageAuthorization() {
         unpausedPackage = null
         unpausedUntilMillis = 0L
+        authorizedProgrammaticLaunch = null
         getSharedPreferences("shield", MODE_PRIVATE).edit()
             .remove("authorized_package")
             .remove("authorized_until")
@@ -138,12 +141,15 @@ class PauseAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
-        // Only a window-state change identifies a foreground app transition.
-        // WINDOWS_CHANGED also fires for secondary windows and caused false
-        // re-entry pauses while Android was showing Recents or app overlays.
-        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-
         val pkg = e.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
+        val className = e.className?.toString()
+
+        if (isRecentAppsWindow(pkg, className)) {
+            recentAppsReturnPending = true
+            removeDesktopEffects()
+            return
+        }
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
         val prefs = getSharedPreferences("shield", MODE_PRIVATE)
 
@@ -151,15 +157,12 @@ class PauseAccessibilityService : AccessibilityService() {
         // non-touchable accessibility layer, so wallpaper and icon taps still work.
         if (isHomeLauncher(pkg)) {
             currentForegroundPackage = pkg
-            // Keep the authorized app remembered while Android shows Home
-            // or Recent Apps. Returning to the same task must not start a
-            // second pause. A different real app clears authorization below.
             if (pendingLaunchPackage != null) {
+                recentAppsReturnPending = false
                 removeDesktopEffects()
                 return
             }
-            // Cancellation is only ignored until Home has appeared. An authorized
-            // app stays authorized across Home and Recent Apps.
+            recentAppsReturnPending = false
             ignoredPackageUntilExit = null
             if (prefs.getBoolean("desktop_effects_enabled", true)) showDesktopEffects()
             else removeDesktopEffects()
@@ -171,19 +174,29 @@ class PauseAccessibilityService : AccessibilityService() {
         // Ignore system dialogs, keyboards and our own overlay without ending
         // the foreground app session.
         if (isTemporaryWindow(pkg)) return
+        val previousForegroundPackage = currentForegroundPackage
         currentForegroundPackage = pkg
 
         if (phoneSessionStartedAt == 0L) phoneSessionStartedAt = System.currentTimeMillis()
 
-        // Stay unpaused for every event from the authorized app until the user
-        // really switches away. Android sends several window events per launch.
+        val returnedFromRecents = recentAppsReturnPending
+        recentAppsReturnPending = false
+        val launchedByPauseButton = authorizedProgrammaticLaunch == pkg
+        if (launchedByPauseButton) authorizedProgrammaticLaunch = null
+
         if (unpausedPackage != null && unpausedUntilMillis <= System.currentTimeMillis()) {
             clearPackageAuthorization()
         }
         if (pkg == unpausedPackage) {
-            // Refresh the grace period while the authorized app is foreground.
-            authorizePackage(pkg)
-            return
+            val sameTask = previousForegroundPackage == pkg ||
+                returnedFromRecents ||
+                launchedByPauseButton ||
+                previousForegroundPackage == null
+            if (sameTask) {
+                authorizePackage(pkg)
+                return
+            }
+            clearPackageAuthorization()
         }
         if (pkg == ignoredPackageUntilExit) return
         if (unpausedPackage != null) clearPackageAuthorization()
@@ -265,9 +278,11 @@ class PauseAccessibilityService : AccessibilityService() {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val usedMinutes = (usedMillis / 60_000L).toInt()
         val limitMinutes = (limitMillis / 60_000L).toInt()
-        val root = SeasonalEffectsLinearLayout(this, palette).apply {
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
             setPadding(dp(26), dp(36), dp(26), dp(36))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -360,6 +375,7 @@ class PauseAccessibilityService : AccessibilityService() {
             .putLong("social_override_until", System.currentTimeMillis() + 5 * 60_000L)
             .apply()
         authorizePackage(targetPackage)
+        authorizedProgrammaticLaunch = targetPackage
         launchIntent.addFlags(
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                 android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
@@ -371,9 +387,22 @@ class PauseAccessibilityService : AccessibilityService() {
             pauseStartedForEntry = false
             removeOverlay()
         }.onFailure {
+            authorizedProgrammaticLaunch = null
             clearPackageAuthorization()
             Toast.makeText(this, "Не удалось открыть приложение.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun isRecentAppsWindow(pkg: String, className: String?): Boolean {
+        val name = className?.lowercase() ?: return false
+        val recentClass = listOf("recents", "overview", "taskview", "recentapps", "recent_app")
+            .any { token -> name.contains(token) }
+        if (!recentClass) return false
+        return pkg == "com.android.systemui" ||
+            pkg == "com.samsung.android.app.taskedge" ||
+            pkg == "com.samsung.android.app.appsedge" ||
+            pkg.contains("launcher") ||
+            isHomeLauncher(pkg)
     }
 
     private fun isHomeLauncher(pkg: String): Boolean {
@@ -473,9 +502,11 @@ class PauseAccessibilityService : AccessibilityService() {
 
         val palette = SeasonTheme.current()
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val root = SeasonalEffectsLinearLayout(this, palette).apply {
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
             setPadding(dp(28), dp(38), dp(28), dp(38))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -500,18 +531,10 @@ class PauseAccessibilityService : AccessibilityService() {
             setPadding(0, dp(18), 0, dp(8))
         }
         val hint = TextView(this).apply {
-            val tips = listOf(
-                "Тебе действительно нужно открыть это приложение прямо сейчас?",
-                "Сделай вдох. Выбери, на что хочешь потратить внимание.",
-                "Проверь цель, с которой ты открыл телефон.",
-                "Несколько секунд паузы помогут принять осознанное решение.",
-                "Ты управляешь своим временем. Реши, что важно сейчас."
-            )
             val prefs = getSharedPreferences("shield", MODE_PRIVATE)
             val today = Calendar.getInstance().get(Calendar.YEAR) * 1000 + Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
             val count = if (prefs.getInt("pause_count_day", -1) == today) prefs.getInt("pause_count", 0) else 0
-            val goal = prefs.getInt("daily_goal", 10).coerceIn(1, 30)
-            text = tips[count % tips.size] + "\n\nСегодня: $count из $goal пауз"
+            text = "Проверь, зачем ты открываешь приложение.\n\nСегодня запущено пауз: $count"
             textSize = 15f
             setTextColor(palette.secondary)
             gravity = Gravity.CENTER
@@ -542,7 +565,7 @@ class PauseAccessibilityService : AccessibilityService() {
         })
 
         val timerHint = TextView(this).apply {
-            text = "Секунд до продолжения"
+            text = "Секунд до открытия"
             textSize = 12f
             setTextColor(palette.secondary)
             gravity = Gravity.CENTER
@@ -551,7 +574,7 @@ class PauseAccessibilityService : AccessibilityService() {
         root.addView(timerHint)
 
         val proceed = TextView(this).apply {
-            text = "Продолжить"
+            text = "Открыть приложение"
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -567,7 +590,7 @@ class PauseAccessibilityService : AccessibilityService() {
         })
 
         val back = TextView(this).apply {
-            text = "Вернуться назад"
+            text = "Не открывать"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -651,6 +674,7 @@ class PauseAccessibilityService : AccessibilityService() {
         // Authorize this package before starting it. Keep the authorization
         // until Home or another real app becomes foreground.
         authorizePackage(targetPackage)
+        authorizedProgrammaticLaunch = targetPackage
         launchIntent.addFlags(
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                 android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
@@ -662,6 +686,7 @@ class PauseAccessibilityService : AccessibilityService() {
             pauseStartedForEntry = false
             removeOverlay()
         }.onFailure {
+            authorizedProgrammaticLaunch = null
             clearPackageAuthorization()
             android.widget.Toast.makeText(
                 this,

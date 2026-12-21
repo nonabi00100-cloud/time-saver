@@ -153,6 +153,9 @@ class MainActivity : Activity() {
         appEntries.addAll(found)
 
         val availablePackages = found.map { it.packageName }.toSet()
+        selectedApps.retainAll(availablePackages)
+        prefs.edit().putStringSet("apps", selectedApps.toSet()).apply()
+
         val savedSocialApps = prefs.getStringSet("social_apps", null)
         socialApps.clear()
         if (savedSocialApps != null) {
@@ -186,7 +189,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildPermissionScreen() {
-        val scroll = SeasonalEffectsScrollView(this, seasonPalette).apply {
+        val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
             clipChildren = false
@@ -278,12 +281,13 @@ class MainActivity : Activity() {
     private fun makeActionButton(label: String, fill: Int, textColor: Int): TextView {
         return TextView(this).apply {
             text = label
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
             setTextColor(textColor)
-            background = rounded(fill, 15)
-            setPadding(dp(16), dp(17), dp(16), dp(17))
+            background = rounded(fill, 14)
+            minHeight = dp(48)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             isClickable = true
             isFocusable = true
             animate().setInterpolator(DecelerateInterpolator())
@@ -299,8 +303,8 @@ class MainActivity : Activity() {
                 child.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setStartDelay((index * 45L).coerceAtMost(360L))
-                    .setDuration(360L)
+                    .setStartDelay((index * 24L).coerceAtMost(180L))
+                    .setDuration(250L)
                     .setInterpolator(DecelerateInterpolator())
                     .start()
             }
@@ -308,11 +312,11 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen() {
-        val scroll = SeasonalEffectsScrollView(this, seasonPalette).apply {
+        val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            clipChildren = false
-            setPadding(dp(18), dp(18), dp(18), dp(30))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setPadding(dp(20), dp(18), dp(20), dp(34))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -320,50 +324,53 @@ class MainActivity : Activity() {
         scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
 
         content.addView(buildBrandHeader())
-        content.addView(space(24))
-        content.addView(makeText("Сделай паузу перед тем, как открыть приложение.", 27f, seasonPalette.primary, true))
-        content.addView(space(8))
-        content.addView(makeText("Выбери приложения. Time Saver напомнит остановиться на несколько секунд перед входом.", 14f, seasonPalette.secondary))
+        content.addView(space(30))
+        content.addView(makeText("Пауза перед запуском", 29f, seasonPalette.primary, true))
+        content.addView(space(7))
+        content.addView(makeText(
+            "Выбери приложения и задай время остановки перед входом.",
+            14f,
+            seasonPalette.secondary
+        ))
         content.addView(space(22))
         content.addView(buildServiceCard())
-        content.addView(space(18))
-        content.addView(buildUsageCard())
-        content.addView(space(14))
-        content.addView(buildSocialLimitsCard())
-        content.addView(space(14))
-        content.addView(buildBreakReminderCard())
-        content.addView(space(14))
-        content.addView(buildWeeklyReportCard())
+
         content.addView(space(26))
-        content.addView(buildSectionHeader("Защита приложений"))
+        content.addView(makeText("СТАТИСТИКА", 11f, seasonPalette.accent, true))
+        content.addView(space(10))
+        content.addView(buildUsageCard())
+        content.addView(space(10))
+        content.addView(buildWeeklyReportCard())
+
+        content.addView(space(26))
+        content.addView(makeText("ОГРАНИЧЕНИЯ", 11f, seasonPalette.accent, true))
+        content.addView(space(10))
+        content.addView(buildSocialLimitsCard())
+        content.addView(space(10))
+        content.addView(buildBreakReminderCard())
+
+        content.addView(space(26))
+        content.addView(makeText("НАСТРОЙКИ", 11f, seasonPalette.accent, true))
+        content.addView(space(10))
+        content.addView(buildDurationCard())
+        content.addView(space(10))
+        content.addView(buildFeaturesCard())
+
+        content.addView(space(26))
+        content.addView(buildSectionHeader("Приложения"))
+        content.addView(space(10))
+        content.addView(makeText(
+            "Включи паузу для нужных приложений. Отметка «Соц.» добавляет их в общий лимит.",
+            12f,
+            seasonPalette.secondary
+        ))
         content.addView(space(10))
         content.addView(buildSearchField())
-        content.addView(space(14))
-        content.addView(buildDurationCard())
-        content.addView(space(14))
-        content.addView(buildFeaturesCard())
-        content.addView(space(16))
+        content.addView(space(12))
 
         appList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(appList)
         renderAppList("")
-
-        content.addView(space(18))
-        val footer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(13), dp(14), dp(13))
-            background = rounded(seasonPalette.panel, 16, seasonPalette.border)
-        }
-        val infoIcon = makeText("i", 16f, seasonPalette.accent, true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(Color.rgb(27, 55, 55), 30)
-        }
-        footer.addView(infoIcon, LinearLayout.LayoutParams(dp(28), dp(28)))
-        footer.addView(makeText("Пауза появляется при входе в выбранное приложение. Если выйти из него, экран паузы закроется.", 12f, seasonPalette.secondary).apply {
-            setPadding(dp(10), 0, 0, 0)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        content.addView(footer)
 
         setContentView(scroll)
         animateEntrance(content)
@@ -376,21 +383,28 @@ class MainActivity : Activity() {
         }
         val mark = TextView(this).apply {
             text = "TS"
-            textSize = 17f
-            typeface = Typeface.DEFAULT_BOLD
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(9, 25, 24))
-            background = rounded(seasonPalette.accent, 13)
+            setTextColor(seasonPalette.accentText)
+            background = rounded(seasonPalette.accent, 12)
         }
-        row.addView(mark, LinearLayout.LayoutParams(dp(46), dp(46)))
+        row.addView(mark, LinearLayout.LayoutParams(dp(42), dp(42)))
+
         val labels = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
+            setPadding(dp(11), 0, 0, 0)
         }
-        labels.addView(makeText("TIME SAVER", 17f, seasonPalette.primary, true))
-        labels.addView(makeText("Осознанное использование телефона", 11f, seasonPalette.secondary))
+        labels.addView(makeText("TIME SAVER", 15f, seasonPalette.primary, true))
+        labels.addView(makeText("ФОКУС И ПРИЛОЖЕНИЯ", 9f, seasonPalette.secondary, true))
         row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(makeText("${seasonPalette.icon}  ${seasonPalette.label}", 11f, seasonPalette.accent, true))
+
+        val season = makeText(seasonPalette.label.uppercase(), 10f, seasonPalette.accent, true).apply {
+            background = rounded(seasonPalette.soft, 10)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            gravity = Gravity.CENTER
+        }
+        row.addView(season)
         return row
     }
 
@@ -423,7 +437,7 @@ class MainActivity : Activity() {
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(9, 25, 24))
+            setTextColor(seasonPalette.accentText)
             background = rounded(seasonPalette.accent, 14)
             setPadding(dp(14), dp(15), dp(14), dp(15))
             isClickable = true
@@ -537,7 +551,7 @@ class MainActivity : Activity() {
         card.addView(usageAccessButton)
 
         val applySmart = makeActionButton(
-            "Применить умную рекомендацию",
+            "Применить расчёт",
             seasonPalette.accent,
             seasonPalette.accentText
         )
@@ -761,7 +775,7 @@ class MainActivity : Activity() {
             usageAccessStatus.text = "Доступ к статистике не включён. Нажми кнопку ниже и разреши Time Saver доступ в настройках Android."
             totalScreenTimeText.text = "Сегодня всего: недоступно"
             socialScreenTimeText.text = "Соцсети: недоступно"
-            smartRecommendationText.text = "После включения доступа приложение рассчитает статистику и предложит подходящий режим."
+            smartRecommendationText.text = "После включения доступа появится расчёт настроек по экранному времени."
             usageAccessButton.text = "Открыть доступ к статистике"
             if (::weeklyReportSummary.isInitialized) weeklyReportSummary.text = "Включи доступ к статистике, чтобы увидеть отчёт."
             return
@@ -778,7 +792,7 @@ class MainActivity : Activity() {
         val socialMinutes = (today.socialMillis / 60_000L).toInt()
         val recommendation = smartSettingsFor(totalMinutes, socialMinutes)
         smartRecommendationText.text =
-            "Рекомендация на сегодня: лимит соцсетей " + recommendation.first +
+            "По экранному времени: лимит соцсетей " + recommendation.first +
             " мин, пауза перед входом " + recommendation.second + " сек."
     }
 
@@ -922,8 +936,8 @@ class MainActivity : Activity() {
             setPadding(dp(15), dp(15), dp(15), dp(15))
             background = rounded(seasonPalette.panel, 18, seasonPalette.border)
         }
-        card.addView(makeText("Дополнительные функции", 16f, seasonPalette.primary, true))
-        card.addView(makeText("Настрой Time Saver под себя.", 11f, seasonPalette.secondary).apply {
+        card.addView(makeText("Параметры приложения", 16f, seasonPalette.primary, true))
+        card.addView(makeText("Сезонные эффекты, расписание и сигналы.", 11f, seasonPalette.secondary).apply {
             setPadding(0, dp(4), 0, dp(12))
         })
 
@@ -1139,10 +1153,20 @@ class MainActivity : Activity() {
             })
             val detail = makeText("", 10f, seasonPalette.secondary)
             val updateDetail = {
-                val pauseLabel = if (entry.packageName in selectedApps) "Пауза включена" else "Без паузы"
-                val socialLabel = if (entry.packageName in socialApps) "Соцсеть" else "Обычное приложение"
-                detail.text = "$pauseLabel · $socialLabel"
-                detail.setTextColor(if (entry.packageName in selectedApps || entry.packageName in socialApps) seasonPalette.accent else seasonPalette.secondary)
+                val isSelected = entry.packageName in selectedApps
+                val isSocial = entry.packageName in socialApps
+                detail.text = when {
+                    isSelected && isSocial -> "Пауза включена · Соцсеть"
+                    isSelected -> "Пауза включена"
+                    isSocial -> "Соцсеть"
+                    else -> "Без ограничений"
+                }
+                detail.setTextColor(if (isSelected || isSocial) seasonPalette.accent else seasonPalette.secondary)
+                row.background = rounded(
+                    if (isSelected) seasonPalette.soft else seasonPalette.panel,
+                    14,
+                    seasonPalette.border
+                )
             }
             updateDetail()
             labels.addView(detail)
@@ -1192,11 +1216,8 @@ class MainActivity : Activity() {
             row.setOnClickListener { pauseCheck.isChecked = !pauseCheck.isChecked }
 
             val params = LinearLayout.LayoutParams(-1, -2)
-            if (index > 0) params.topMargin = dp(8)
+            if (index > 0) params.topMargin = dp(7)
             appList.addView(row, params)
-            row.alpha = 0f
-            row.translationY = dp(8).toFloat()
-            row.animate().alpha(1f).translationY(0f).setStartDelay((index * 24L).coerceAtMost(180L)).setDuration(240L).setInterpolator(DecelerateInterpolator()).start()
         }
     }
 
@@ -1216,7 +1237,7 @@ class MainActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+            typeface = if (bold) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.create("sans-serif", Typeface.NORMAL)
         }
     }
 
